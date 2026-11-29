@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { CATEGORIES, PLOT_CATEGORY_SLUGS, type LeadInput } from "@/lib/types";
 import { AREAS, waLink } from "@/lib/business";
+import { trackLeadSubmit } from "@/lib/analytics";
 import { formatPKR } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Loader2, Send, CheckCircle2, MessageCircle, RotateCcw } from "lucide-react";
@@ -167,6 +168,7 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
         return;
       }
       setWaLinkOut(data.waLink ?? waLink(brief));
+      trackLeadSubmit("requirement");
       toast.success("Requirement saved — our team will call you", {
         description: "Prefer chatting? Send the same brief on WhatsApp in one tap.",
       });

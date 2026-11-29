@@ -34,6 +34,7 @@ import { categoryLabel, type Property } from "@/lib/types";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/site/logo";
+import { trackLeadSubmit } from "@/lib/analytics";
 
 const UNLOCK_KEY = "clp_unlock";
 const DECLINE_KEY = "clp_gate_declines";
@@ -149,6 +150,7 @@ export function DetailUnlockGate({
       }
       setStage("done");
       setOpen(false);
+      trackLeadSubmit("detail_unlock");
       toast.success("Details unlocked — happy hunting!");
     } catch {
       toast.error("Network error. Please try again.");

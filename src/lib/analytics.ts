@@ -25,3 +25,23 @@ export const trackWhatsAppClick = (where: string) =>
 
 export const trackCallClick = (where: string) =>
   trackEvent("call_click", { location: where });
+
+export const trackLeadSubmit = (form: string) =>
+  trackEvent("lead_submit", { form });
+
+/**
+ * SPA page_view — the hash router never reloads the document, so gtag's
+ * automatic page_view fires only once per real page load and every in-app
+ * navigation would go uncounted. Send it explicitly per view change.
+ * No-op while analytics is consent-gated off (window.gtag missing).
+ */
+export function trackPageView(pageTitle: string): void {
+  if (typeof window === "undefined") return;
+  const path =
+    window.location.pathname + window.location.search + window.location.hash;
+  trackEvent("page_view", {
+    page_title: pageTitle,
+    page_location: window.location.origin + path,
+    page_path: path,
+  });
+}

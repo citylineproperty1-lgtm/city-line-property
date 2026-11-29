@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { CheckCircle2, FileDown, ListChecks, Loader2, MapPinned, ShieldCheck } from "lucide-react";
 import { AREAS } from "@/lib/business";
+import { trackLeadSubmit } from "@/lib/analytics";
 
 /**
  * Lead magnet — "Get the Etihad Town price list on WhatsApp".
@@ -56,6 +57,7 @@ export function PriceListLead() {
       setDone(true);
       setName("");
       setPhone("");
+      trackLeadSubmit("price_list");
       toast.success("Done! The price list is on its way — opening WhatsApp…");
       // Hand the visitor to WhatsApp with the same request pre-filled.
       if (data?.waLink && typeof window !== "undefined") {

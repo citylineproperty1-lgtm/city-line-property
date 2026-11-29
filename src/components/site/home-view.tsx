@@ -20,6 +20,7 @@ import { RequirementForm } from "@/components/site/requirement-form";
 import { PriceListLead } from "@/components/site/price-list-lead";
 import { useAppStore } from "@/lib/store";
 import { AREAS, AREA_COORDS, BUSINESS, MARLA_SQFT, OFFICE_COORD, waLink, type SizeUnit } from "@/lib/business";
+import { trackWhatsAppClick } from "@/lib/analytics";
 import { formatPKR } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -1332,7 +1333,10 @@ export function HomeView() {
             </motion.ul>
             <motion.button
               variants={item}
-              onClick={() => window.open(waLink("Hi City Line Property — I want to discuss a property requirement."), "_blank", "noopener")}
+              onClick={() => {
+                trackWhatsAppClick("home-requirement");
+                window.open(waLink("Hi City Line Property — I want to discuss a property requirement."), "_blank", "noopener");
+              }}
               className="mt-7 inline-flex items-center gap-2 rounded-full border border-[#22C55E]/40 bg-card px-5 py-2.5 text-[13px] font-semibold text-[#15803D] dark:text-[#4ADE80] shadow-sm transition-colors hover:bg-[#22C55E]/10"
             >
               <MessageCircle className="h-4 w-4" />

@@ -26,6 +26,7 @@ import {
   pathForView,
   type View,
 } from "@/lib/store";
+import { trackPageView } from "@/lib/analytics";
 
 const TITLES: Record<string, string> = {
   home: "Property in Etihad Town, Lahore — City Line Property | 1% Commission",
@@ -106,6 +107,10 @@ export default function Page() {
     // data loads.
     const realPath = pathForView(view);
     setCanonical(realPath ?? "/");
+    // GA4: hash navigation never reloads the document, so the automatic
+    // page_view (gtag config) fires only once per load. Send one per view
+    // change — no-op while analytics is consent-gated off.
+    if (view.name !== "admin") trackPageView(titleFor(view));
   }, [view]);
 
   // Deep links + browser back/forward: hydrate view from URL hash once,
