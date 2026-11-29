@@ -2726,3 +2726,24 @@ Work Log:
 
 Stage Summary:
 - Site now has a professional consent flow: analytics respects visitor choice, privacy policy is one tap away from the banner and the footer. No SEO impact (hash view, canonical stays "/", SSR head untouched).
+
+---
+Task ID: 131
+Agent: main
+Task: "no one is visiting our website — check and enhance" (owner sent GA screenshot: 0 users/views/events, last 7 days)
+
+Work Log:
+- Diagnosis — tracking is NOT broken; the site genuinely has near-zero visitors: DB leads show 0 in last 30 days (6 total, latest is Oct test data, Sept ones pre-launch/test). GA's previous-period line shows a 1-user bump — GA was recording when traffic existed. Plus two undercount factors: (1) cookie consent banner now keeps GA off until Accept, (2) SPA hash navigation never fired page_view after first load (one visitor browsing 5 views = 1 view).
+- Verified GA end-to-end in dev browser after Accept: gtag.js downloaded, google-analytics.com/g/collect hit sent, _ga cookie set, dataLayer populated — measurement works.
+- GA4 accuracy enhancements (afcbb97→049fa76):
+  * src/lib/analytics.ts: trackPageView() helper (page_title/page_location/page_path) + trackLeadSubmit().
+  * page.tsx view effect: explicit page_view per SPA view change (skips admin view); no-op pre-consent; no double-fire (config page_view happens in AnalyticsGate effect which runs after page effects).
+  * analytics-gate.tsx: ONE delegated document click listener tracks EVERY tel:/wa.me anchor site-wide (location dimension: header/footer/nav/aside/data-track-location/main) — future contact links get tracked automatically.
+  * contact-bubble: removed manual click trackers (delegation covers them, avoids double count), added data-track-location="contact-bubble".
+  * lead_submit events on all 3 lead forms (price_list / requirement / detail_unlock) + home "WhatsApp us" CTA (manual, it uses window.open).
+- INCIDENT during deploy: 049fa76 build failed on Vercel instantly (status failure 1s after deployment creation). Root cause: the GATEWAY SNAPSHOT AMEND smuggled the ENTIRE reverted patrol batch INTO git tracking (amended into the ring commit a00cc4e→a6e2831→af6f097) — not untracked files this time, a NEW contamination vector. tsc flagged the missing serializeAgent import (same as Oct incident). Removed 19 tracked junk files (agents/posts/insights/newsletter/testimonials api routes incl. admin variants, agent-view/command-palette/compare-*/digest-view/insights-view/area-map/area-marquee/recent-strip/traffic-chart/admin-digest components, posts.ts/db-snapshot.ts libs, opengraph-image.tsx, gen-db-snapshot.mjs, --width binary, logo.svg). Kept legit additions (indexnow, cookie-consent, analytics-gate, privacy-view, property images). f226b94 deployed clean.
+- LESSON: pre-push hygiene must now include `git ls-files | rg` ban-list check (tracked junk), not just untracked-file checks — the gateway amend can put junk INTO commits. Patrol cron payload updated accordingly.
+- Live: f226b94 verified via /api/health; SSR GA-gated ✓; IndexNow key file 200 ✓.
+
+Stage Summary:
+- Analytics now counts honestly: per-view page_views, all contact clicks, all lead conversions — and still respects cookie consent fully. Owner expectations set: traffic needs weeks (new domain) + off-platform promotion; GA zeros ≠ broken site.
