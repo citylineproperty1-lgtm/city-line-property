@@ -2747,3 +2747,23 @@ Work Log:
 
 Stage Summary:
 - Analytics now counts honestly: per-view page_views, all contact clicks, all lead conversions — and still respects cookie consent fully. Owner expectations set: traffic needs weeks (new domain) + off-platform promotion; GA zeros ≠ broken site.
+
+---
+Task ID: 132
+Agent: main
+Task: "recheck all the things related to seo and enhance seo, because there is no response coming" (owner follow-up after Task 131)
+
+Work Log:
+- Full live SEO audit first: /api/health sha aa7d140; robots.txt OK (9 AI bots + sitemap); sitemap 20/20 URLs ALL 200; IndexNow key 200; homepage title/desc/canonical/OG/og-default.png(1200x630)/twitter card/1 @graph JSON-LD all present; property detail SSR unique title+desc+canonical+listing-photo og:image+rich JSON-LD (Product/Offer/BreadcrumbList/RealEstateAgent); TTFB 0.21-0.25s on all real URLs; non-www->www 308 + http->https OK; llms.txt + GSC verify file 200; SSR crawlable content block links every listing; 1538 words SSR home text. Google/Bing site: queries NOT checkable from sandbox (Google captcha, Bing degraded for datacenter IP) — owner must read GSC/Bing dashboards.
+- FOUND gap 1 (soft-404): /property/<unknown> returned 200. Worse: junk id formats (hyphens) bypassed parseSeoPath's [A-Za-z0-9]+ regex -> fell through to DEFAULT indexable homepage meta (index,follow + canonical /). Valid-format unknowns did get noindex from generateMetadata.
+- FOUND gap 2 (thin URL surface): only 2 directory URLs indexable (/, /properties) + listings. The 5 rich area guides (Etihad Ph1/Ph2, Royal Enclave, Premier Enclave, Overseas Block) were hash-only views — invisible as separate pages to engines. These target local searches ("etihad town phase 2 prices").
+- IMPLEMENTED (ff48500):
+  * Real 404 for dead URLs: parseSeoPath widened to [A-Za-z0-9_-]+ + /areas branches (SeoPathTarget union); getAreaGuide (cache'd). notFound() thrown in NEW server page wrapper (src/app/page.tsx renders NEW src/components/site/home-shell.tsx — the former client page). KEY LESSON: throwing notFound() from root layout.tsx gives 404 status but EMPTY body (boundary wraps the page segment, not the layout) — first attempt was reverted to the page-wrapper pattern; branded NEW src/app/not-found.tsx ("This page has left our inventory." + 3 CTAs + contact line). Layout still computes dead-flag to skip SeoContent under 404. First test exposed default-vs-named import bug (500 on all pages) — fixed.
+  * 6 new indexable area URLs: /areas + 5 guides via rewrites; middleware matcher +/areas; store.ts viewFromPathname/pathForView real paths for area views (internal nav pushes real URLs now); layout.generateMetadata per-guide title/desc/keywords/canonical/OG(cover photo)/twitter + areas-index meta; SeoJsonLd WebPage+Place(City)+BreadcrumbList per guide + ItemList on /areas; sitemap +6 (26 total); SeoContent "Areas We Cover" links switched to /areas/<slug> crawlable links; llms.txt area URLs added (GEO).
+  * Edge cache headers (s-maxage=60+SWR600) added for /properties /property/:id /areas /areas/:slug — NOTE: Next 16 force-dynamic overrides with no-store (observed live) — headers kept as best-effort; TTFB already 0.2s so no user/CWV impact.
+- Dev verified (agent-browser): dead property + dead slug = 404 status + branded page renders (hydration) + Back to homepage click navigates; /areas/etihad-town-phase-1 full guide renders at real URL (correct canonical/H1/content); / properties cards 16; /#/admin intact; splash/header/footer/cookie banner normal. lint clean.
+- Live: ff48500 deployed; re-verified all 404/200 scenarios + sitemap 26 <loc> + health sha.
+- Patrol cron rebuilt after it vanished (0 jobs): job with CRITICAL RULES + Task 131 ban-list lesson (git ls-files check) + no-rebuild clauses.
+
+Stage Summary:
+- SEO round 2 shipped: engines now get a clean 404 (no soft-404 junk URLs), 6 new local-search landing pages in sitemap, internal linking to them, and area JSON-LD. Traffic remains a waiting+promotion game: new domain, GA consent-gated; advise GSC URL inspection + Bing submission for the new /areas pages.
