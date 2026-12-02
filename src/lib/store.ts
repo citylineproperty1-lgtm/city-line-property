@@ -124,8 +124,9 @@ export function hashToView(hash: string): View | null {
 
 /* ---------- Real-URL router support (SEO) ----------
  * next.config rewrites serve the SPA at real, crawlable paths:
- *   /property/<id> and /properties. The router prefers the pathname
- * (real URL) and falls back to the hash — old #/ links keep working. */
+ *   /property/<id>, /properties, /areas and /areas/<slug>. The router
+ * prefers the pathname (real URL) and falls back to the hash — old #/
+ * links keep working. */
 
 /** View from a real path (null when the path is not a routed view). */
 export function viewFromPathname(): View | null {
@@ -134,6 +135,9 @@ export function viewFromPathname(): View | null {
   const m = /^\/property\/([A-Za-z0-9]+)$/.exec(path);
   if (m) return { name: "property", id: m[1] };
   if (path === "/properties") return { name: "properties" };
+  if (path === "/areas") return { name: "areas" };
+  const a = /^\/areas\/([a-z0-9-]+)$/.exec(path);
+  if (a) return { name: "area", slug: a[1] };
   return null;
 }
 
@@ -147,6 +151,8 @@ export function viewFromLocation(): View | null {
 export function pathForView(v: View): string | null {
   if (v.name === "property") return `/property/${(v as { id: string }).id}`;
   if (v.name === "properties") return "/properties";
+  if (v.name === "areas") return "/areas";
+  if (v.name === "area") return `/areas/${(v as { slug: string }).slug}`;
   return null;
 }
 

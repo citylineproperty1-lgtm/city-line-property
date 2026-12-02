@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { cache } from "react";
 import { db } from "@/lib/db";
+import { areaBySlug } from "@/lib/areas";
 
 /**
  * SEO helpers shared by layout.generateMetadata and SeoJsonLd — both need
@@ -21,12 +22,33 @@ export async function originalPath(): Promise<string | null> {
   }
 }
 
-/** /property/<id> → id, /properties → "properties", else null. */
-export function parseSeoPath(path: string | null): { kind: "property"; id: string } | { kind: "properties" } | null {
+/**
+ * Real-URL SEO path parser.
+ *  /property/<id>  → { kind: "property", id }
+ *  /properties     → { kind: "properties" }
+ *  /areas          → { kind: "areas" }
+ *  /areas/<slug>   → { kind: "area", slug }
+ *
+ * The id segment accepts [A-Za-z0-9_-]+ (wider than real cuids) so that
+ * junk URLs like /property/does-not-exist still resolve to the "property"
+ * branch — the DB lookup then misses and layout.generateMetadata emits
+ * noindex instead of accidentally serving indexable default (homepage)
+ * metadata for dead URLs (soft-404 hygiene).
+ */
+export type SeoPathTarget =
+  | { kind: "property"; id: string }
+  | { kind: "properties" }
+  | { kind: "areas" }
+  | { kind: "area"; slug: string };
+
+export function parseSeoPath(path: string | null): SeoPathTarget | null {
   if (!path) return null;
-  const m = /^\/property\/([A-Za-z0-9]+)\/?$/.exec(path);
+  const m = /^\/property\/([A-Za-z0-9_-]+)\/?$/.exec(path);
   if (m) return { kind: "property", id: m[1] };
   if (/^\/properties\/?$/.test(path)) return { kind: "properties" };
+  if (/^\/areas\/?$/.test(path)) return { kind: "areas" };
+  const a = /^\/areas\/([a-z0-9-]+)\/?$/.exec(path);
+  if (a) return { kind: "area", slug: a[1] };
   return null;
 }
 
@@ -81,6 +103,9 @@ export const getSeoProperty = cache(
     }
   }
 );
+
+/** The published area guide for an /areas/<slug> SEO path. */
+export const getAreaGuide = cache(areaBySlug);
 
 /** Price in exact Crore/Lakh form for titles & descriptions (2 dp, trimmed). */
 export function priceLabel(price: number, status: string): string {

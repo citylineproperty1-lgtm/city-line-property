@@ -1,19 +1,12 @@
 import { db } from "@/lib/db";
 import { FAQS } from "@/lib/faq";
+import { AREA_GUIDES } from "@/lib/areas";
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-
-const AREAS = [
-  "Etihad Town Phase 1",
-  "Etihad Town Phase 2",
-  "Royal Enclave",
-  "Premier Enclave",
-  "Overseas Block",
-];
 
 function formatPrice(price: number, status: string): string {
   const n = price.toLocaleString("en-PK");
@@ -105,16 +98,27 @@ export async function SeoContent() {
               Areas We Cover
             </h3>
             <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
-              {AREAS.map((a) => (
-                <li key={a}>
+              {/* Real, crawlable links to the SSR area-guide pages
+                  (/areas/<slug>) — the strongest internal-linking route to
+                  the local-search landing pages. */}
+              {AREA_GUIDES.map((g) => (
+                <li key={g.slug}>
                   <a
                     className="transition-colors hover:text-primary hover:underline"
-                    href={`/properties?q=${encodeURIComponent(a)}`}
+                    href={`/areas/${g.slug}`}
                   >
-                    Property in {a}
+                    Property in {g.name}, Lahore
                   </a>
                 </li>
               ))}
+              <li>
+                <a
+                  className="transition-colors hover:text-primary hover:underline"
+                  href="/areas"
+                >
+                  All area guides — prices, amenities & investment outlook
+                </a>
+              </li>
             </ul>
           </div>
 

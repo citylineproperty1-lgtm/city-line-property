@@ -8,7 +8,7 @@ import { SeoGate } from "@/components/site/seo-gate";
 import { ThemeProvider } from "@/components/site/theme-provider";
 import { AnalyticsGate } from "@/components/site/analytics-gate";
 import { CookieConsent } from "@/components/site/cookie-consent";
-import { originalPath, parseSeoPath, getSeoProperty, priceLabel, marlaLabel, SITE } from "@/lib/seo-path";
+import { originalPath, parseSeoPath, getSeoProperty, getAreaGuide, priceLabel, marlaLabel, SITE } from "@/lib/seo-path";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -113,6 +113,11 @@ const PROPERTIES_TITLE =
 const PROPERTIES_DESCRIPTION =
   "Browse verified plots, houses, apartments & commercial property for sale and rent in Etihad Town Phase 1 & 2 & nearby blocks, Lahore. Only 1% commission.";
 
+const AREAS_TITLE =
+  "Area Guides — Etihad Town Phase 1 & 2, Royal Enclave & More | City Line Property";
+const AREAS_DESCRIPTION =
+  "Area guides for Etihad Town Phase 1 & 2, Royal Enclave, Premier Enclave and Overseas Block, Lahore — prices, amenities & investment outlook. Only 1% commission.";
+
 /**
  * Per-URL metadata, resolved server-side (no JS needed):
  *  - /property/<id> → the listing's title, price/area description, canonical
@@ -177,6 +182,50 @@ export async function generateMetadata(): Promise<Metadata> {
         openGraph: { ...defaultMetadata.openGraph, title: PROPERTIES_TITLE, description: PROPERTIES_DESCRIPTION, url: `${SITE}/properties` },
       };
     }
+    if (target?.kind === "areas") {
+      return {
+        ...defaultMetadata,
+        title: AREAS_TITLE,
+        description: AREAS_DESCRIPTION,
+        alternates: { canonical: "/areas" },
+        openGraph: { ...defaultMetadata.openGraph, title: AREAS_TITLE, description: AREAS_DESCRIPTION, url: `${SITE}/areas` },
+      };
+    }
+    if (target?.kind === "area") {
+      const g = await getAreaGuide(target.slug);
+      if (g) {
+        const url = `${SITE}/areas/${g.slug}`;
+        const description = `${g.name}, Lahore — ${g.tagline} Good for ${g.goodFor.join(", ").toLowerCase()}. Only 1% commission.`;
+        return {
+          ...defaultMetadata,
+          title: `${g.name} Lahore — Property Prices & Area Guide | City Line Property`,
+          description,
+          keywords: [
+            `property in ${g.name}`,
+            `${g.name} Lahore`,
+            `${g.name} prices`,
+            `plots for sale ${g.name}`,
+            ...defaultMetadata.keywords,
+          ],
+          alternates: { canonical: `/areas/${g.slug}` },
+          openGraph: {
+            ...defaultMetadata.openGraph,
+            title: `${g.name} Lahore — Property Prices & Area Guide`,
+            description,
+            url,
+            images: [{ url: g.cover, alt: `${g.name}, Lahore — City Line Property area guide` }],
+          },
+          twitter: {
+            card: "summary_large_image",
+            title: `${g.name} Lahore — Property Prices & Area Guide`,
+            description,
+            images: [g.cover],
+          },
+        };
+      }
+      // Unknown area slug — keep crawlers out of a dead end.
+      return { ...defaultMetadata, robots: { index: false, follow: true } };
+    }
   } catch {
     // fall through to the site default
   }
@@ -194,11 +243,23 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Real-URL hygiene: compute whether this request is a DEAD real URL
+  // (unknown listing / unknown area slug). The actual notFound() throw
+  // happens in app/page.tsx — inside the root not-found boundary — so the
+  // branded 404 renders with a real 404 status. Here we only make sure the
+  // crawlable homepage content does NOT render under a 404 page.
+  // React's cache() in seo-path.ts dedupes the lookups across layout,
+  // page and SeoJsonLd within the same server render.
+  const target = parseSeoPath(await originalPath());
+  const dead =
+    (target?.kind === "property" && !(await getSeoProperty(target.id))) ||
+    (target?.kind === "area" && !(await getAreaGuide(target.slug)));
+
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${inter.variable} font-sans antialiased bg-background text-foreground`}>
@@ -206,9 +267,11 @@ export default function RootLayout({
           {children}
         </ThemeProvider>
         {/* Server-rendered, crawlable homepage content (auto-hidden on other hash views) */}
-        <SeoGate>
-          <SeoContent />
-        </SeoGate>
+        {!dead && (
+          <SeoGate>
+            <SeoContent />
+          </SeoGate>
+        )}
         {/* Structured data: RealEstateAgent + WebSite + featured listings */}
         <SeoJsonLd />
         {/* Google Analytics 4 (G-1JLS4S6NSX) — injected ONLY after the

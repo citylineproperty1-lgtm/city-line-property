@@ -49,6 +49,8 @@ const nextConfig: NextConfig = {
     return [
       { source: "/property/:id", destination: "/" },
       { source: "/properties", destination: "/" },
+      { source: "/areas", destination: "/" },
+      { source: "/areas/:slug", destination: "/" },
     ];
   },
   async headers() {
@@ -86,6 +88,34 @@ const nextConfig: NextConfig = {
             key: "Cache-Control",
             value: "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400",
           },
+        ],
+      },
+      {
+        // Same edge-cache policy as "/" for the other real, crawlable URLs.
+        // All per-URL variation is server metadata (title/canonical/JSON-LD);
+        // live listing data always flows through uncached /api routes, so a
+        // 60s edge TTL can never show a visitor stale content.
+        source: "/properties",
+        headers: [
+          { key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=600" },
+        ],
+      },
+      {
+        source: "/property/:id",
+        headers: [
+          { key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=600" },
+        ],
+      },
+      {
+        source: "/areas",
+        headers: [
+          { key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=600" },
+        ],
+      },
+      {
+        source: "/areas/:slug",
+        headers: [
+          { key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=600" },
         ],
       },
     ];

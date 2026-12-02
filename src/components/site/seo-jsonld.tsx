@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { FAQS } from "@/lib/faq";
-import { originalPath, parseSeoPath, getSeoProperty, priceLabel, marlaLabel, SITE } from "@/lib/seo-path";
+import { AREA_GUIDES } from "@/lib/areas";
+import { originalPath, parseSeoPath, getSeoProperty, getAreaGuide, priceLabel, marlaLabel, SITE } from "@/lib/seo-path";
 
 const AREAS = [
   "Etihad Town Phase 1",
@@ -91,6 +92,8 @@ function agentNode() {
  * Structured data (schema.org JSON-LD), server-rendered:
  *  - /property/<id> → the listing itself (Product + Offer, BreadcrumbList)
  *    alongside the agency entity — indexed against its REAL URL.
+ *  - /areas, /areas/<slug> → WebPage + ItemList/BreadcrumbList for the
+ *    area guides.
  *  - everywhere else → RealEstateAgent + WebSite + FAQPage + featured
  *    listings ItemList.
  * Never throws — if the database is unavailable, listings are simply omitted.
@@ -98,6 +101,82 @@ function agentNode() {
 export async function SeoJsonLd() {
   const path = await originalPath();
   const target = parseSeoPath(path);
+
+  // ---- per-area-guide page ----
+  if (target?.kind === "area") {
+    const g = await getAreaGuide(target.slug);
+    if (g) {
+      const url = `${SITE}/areas/${g.slug}`;
+      const graph = [
+        agentNode(),
+        {
+          "@type": "WebPage",
+          "@id": `${url}#webpage`,
+          name: `${g.name} Lahore — Property Prices & Area Guide`,
+          url,
+          description: `${g.tagline} ${g.about[0]}`,
+          about: {
+            "@type": "Place",
+            name: `${g.name}, Lahore`,
+            containedInPlace: { "@type": "City", name: "Lahore" },
+          },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "Home", item: SITE },
+            { "@type": "ListItem", position: 2, name: "Area Guides", item: `${SITE}/areas` },
+            { "@type": "ListItem", position: 3, name: g.name, item: url },
+          ],
+        },
+      ];
+      return (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@graph": graph }) }}
+        />
+      );
+    }
+  }
+
+  // ---- areas index ----
+  if (target?.kind === "areas") {
+    const graph = [
+      agentNode(),
+      {
+        "@type": "WebPage",
+        "@id": `${SITE}/areas#webpage`,
+        name: "Area Guides — Etihad Town, Lahore",
+        url: `${SITE}/areas`,
+        description:
+          "Area guides for the societies City Line Property covers in Lahore — prices, amenities & investment outlook.",
+      },
+      {
+        "@type": "ItemList",
+        name: "Area Guides — City Line Property",
+        numberOfItems: AREA_GUIDES.length,
+        itemListElement: AREA_GUIDES.map((g, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: g.name,
+          url: `${SITE}/areas/${g.slug}`,
+        })),
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: SITE },
+          { "@type": "ListItem", position: 2, name: "Area Guides", item: `${SITE}/areas` },
+        ],
+      },
+    ];
+    return (
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@graph": graph }) }}
+      />
+    );
+  }
 
   // ---- per-listing page ----
   if (target?.kind === "property") {
