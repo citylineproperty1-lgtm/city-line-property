@@ -2767,3 +2767,21 @@ Work Log:
 
 Stage Summary:
 - SEO round 2 shipped: engines now get a clean 404 (no soft-404 junk URLs), 6 new local-search landing pages in sitemap, internal linking to them, and area JSON-LD. Traffic remains a waiting+promotion game: new domain, GA consent-gated; advise GSC URL inspection + Bing submission for the new /areas pages.
+
+---
+Task ID: 133
+Agent: main
+Task: "do the GOI of the website" (owner follow-up; read as OG image + Google indexing completion — the two remaining levers after Task 132)
+
+Work Log:
+- Synced local to origin first (was 1 commit behind; diverged duplicate-worklog noise from gateway snapshot — reset to f9249fe, content identical apart from not-found.tsx file mode). Lesson: re-check git BEFORE assuming previous task state; the other session had already shipped OG image + dynamic sitemap.
+- Confirmed "GOI" work mostly already live from Task 132: /og-default.png (1200×630 gold brand card) served 200 (106KB) + per-URL og:image (listing photo) + area-cover OG; twitter summary_large_image everywhere; src/app/sitemap.ts is ALREADY a dynamic DB-driven route (force-dynamic, accurate per-listing lastmod, static fallback) — public/sitemap.xml no longer exists.
+- Full live crawl: all 26 sitemap URLs → 200 (home, /properties, /areas + 5 guides, 18 listings). DB check: 18 published listings == 18 property URLs, IDs + updatedAt match sitemap lastmod exactly (screenshot-fresh, zero drift).
+- Spot checks: property page = unique title + listing-photo og:image + rich JSON-LD (Product/Offer/Brand/GeoCoordinates/BreadcrumbList/RealEstateAgent/Place/OpeningHours); dead /property/x + /areas/x → real 404; non-www→www 308; http→https 308; GSC verify file + llms.txt 200; homepage TTFB 0.15–0.26s cached and cache-busted.
+- IndexNow RE-SEED: the 6 /areas URLs from Task 132 were never submitted (Task 129 seed predates them). Submitted ALL 26 URLs via GET api.indexnow.org (250ms gaps) → 26/26 accepted 200. Bing/Yandex now hold the complete surface; admin create/update pings continue automatically.
+- Google index status via z-ai SDK web_search site:citylineproperty.com.pk → /properties FOUND in Google's index with exact title+snippet (index entry exists; new domain fills in over weeks). Sandbox cannot read GSC dashboards — owner-side steps handed over.
+- agent-browser live verify: homepage renders clean (hero/nav/banner), 0 console errors, 23 listing links + 5 area links in crawlable DOM, consent banner shown with gtag absent pre-accept (consent-gating confirmed on live).
+- NO code changes required — indexing plumbing verified complete end-to-end; only worklog committed. GSC checklist given to owner (Sitemaps submit + URL Inspection → Request Indexing for home + top listings + flagship area guide; ~10-12/day quota).
+
+Stage Summary:
+- "GOI" closed: OG share image live and wired per-URL; Google indexing confirmed started (site found in Google), Bing re-seeded 26/26, sitemap self-maintaining from Supabase DB. Remaining growth lever is owner's GSC request-indexing clicks + time + WhatsApp/Facebook sharing (OG card makes shares look professional).
