@@ -17,7 +17,9 @@ import {
   ImagePlus,
   Link2,
   Loader2,
+  Orbit,
   Plus,
+  RotateCcw,
   Star,
   Trash2,
   Upload,
@@ -46,7 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AREAS } from "@/lib/business";
-import { LISTING_STATES, type Property } from "@/lib/types";
+import { LISTING_STATES, type Property, type TourSceneRef } from "@/lib/types";
 import {
   AdminApi,
   BRAND_BTN,
@@ -82,6 +84,9 @@ interface ListingForm {
   featured: boolean;
   amenities: string[];
   images: string[];
+  /** Custom 360° tour scenes — null = show the standard demo tour for the
+   * listing's category (see src/lib/tours.ts). */
+  tourScenes: TourSceneRef[] | null;
 }
 
 /** Vercel rejects serverless request bodies over 4.5MB, and multi-MB phone
@@ -91,12 +96,12 @@ interface ListingForm {
  * the bitmap loader. The server still runs its full pipeline (rotate,
  * flatten, watermark, mozjpeg), so nothing changes visually. Any browser
  * hiccup falls back to the original file. */
-async function shrinkForUpload(file: File): Promise<File> {
+async function shrinkForUpload(file: File, maxLongEdge = 1920): Promise<File> {
   try {
     if (typeof createImageBitmap === "undefined") return file;
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
     const long = Math.max(bmp.width, bmp.height);
-    const scale = Math.min(1, 1920 / long);
+    const scale = Math.min(1, maxLongEdge / long);
     const w = Math.max(1, Math.round(bmp.width * scale));
     const h = Math.max(1, Math.round(bmp.height * scale));
     const canvas = document.createElement("canvas");
@@ -163,6 +168,7 @@ function formFrom(p: Property | null): ListingForm {
     featured: p?.featured ?? false,
     amenities: p?.amenities ?? [],
     images: p?.images ?? [],
+    tourScenes: p?.tourScenes ?? null,
   };
 }
 
@@ -187,7 +193,10 @@ export function AdminListingDrawer({
   const [amenityDraft, setAmenityDraft] = useState("");
   const [urlDraft, setUrlDraft] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [tourUploading, setTourUploading] = useState(false);
+  const [tourUrlDraft, setTourUrlDraft] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const tourFileRef = useRef<HTMLInputElement>(null);
 
   const set = <K extends keyof ListingForm>(k: K, v: ListingForm[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
@@ -253,6 +262,63 @@ export function AdminListingDrawer({
       form.images.filter((_, i) => i !== idx)
     );
 
+  /* ---- 3D tour (360°) scenes ---- */
+
+  /** Upload a real 360° panorama for this listing's tour. Panoramas keep
+   * more pixels than photos (4096 long edge) and skip the watermark — a
+   * diagonal mark would stretch across the whole sphere (server kind=tour). */
+  const uploadTourFile = async (rawFile: File) => {
+    setTourUploading(true);
+    setError(null);
+    try {
+      const file = await shrinkForUpload(rawFile, 4096);
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("kind", "tour");
+      const d = await api<{ path: string }>("/api/admin/upload", { method: "POST", body: fd });
+      setForm((f) => ({
+        ...f,
+        tourScenes: [...(f.tourScenes ?? []), { src: d.path, label: "" }],
+      }));
+    } catch (err) {
+      if (!isAuthLoss(err)) {
+        const msg = errorMessage(err);
+        setError(
+          /\(413\)|too large|payload/i.test(msg)
+            ? "Photo is too large to upload. Please try a smaller photo."
+            : msg
+        );
+      }
+    } finally {
+      setTourUploading(false);
+      if (tourFileRef.current) tourFileRef.current.value = "";
+    }
+  };
+
+  const addTourUrl = () => {
+    const url = tourUrlDraft.trim();
+    if (!url) return;
+    setForm((f) => ({
+      ...f,
+      tourScenes: [...(f.tourScenes ?? []), { src: url, label: "" }],
+    }));
+    setTourUrlDraft("");
+  };
+
+  const setTourLabel = (idx: number, label: string) =>
+    setForm((f) => ({
+      ...f,
+      tourScenes: (f.tourScenes ?? []).map((s, i) => (i === idx ? { ...s, label } : s)),
+    }));
+
+  const removeTourScene = (idx: number) =>
+    setForm((f) => {
+      const next = (f.tourScenes ?? []).filter((_, i) => i !== idx);
+      return { ...f, tourScenes: next.length > 0 ? next : null };
+    });
+
+  const resetTourScenes = () => set("tourScenes", null);
+
   const setCover = (idx: number) => {
     if (idx === 0) return;
     const next = [...form.images];
@@ -294,6 +360,8 @@ export function AdminListingDrawer({
       featured: form.featured,
       amenities: form.amenities,
       images: form.images,
+      // null = clear custom scenes → ad falls back to the standard demo tour
+      tourScenes: form.tourScenes,
     };
     try {
       const d = listing
@@ -801,6 +869,158 @@ export function AdminListingDrawer({
             <p className="text-[11px] text-neutral-400 dark:text-neutral-500">
               JPG · PNG · WebP · AVIF, up to 4 MB. Uploaded files are stored securely on our server.
             </p>
+          </div>
+
+          {/* 3D Tour (360°) manager — real per-listing panoramas */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <Label className="inline-flex items-center gap-1.5 text-[12px] text-neutral-500 dark:text-neutral-400">
+                <Orbit className="h-3.5 w-3.5 text-primary" /> 3D Tour (360°)
+              </Label>
+              <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
+                Real 360° photos of THIS property — buyers look around inside the ad
+              </span>
+            </div>
+            {form.tourScenes === null ? (
+              <div className="rounded-2xl border border-dashed border-border px-4 py-3.5">
+                <p className="text-[12.5px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+                  This ad shows a standard demo tour. Add real 360° photos of
+                  this house / plot to replace it — each photo becomes one
+                  scene buyers can stand inside.
+                </p>
+                <Button
+                  type="button"
+                  onClick={() => tourFileRef.current?.click()}
+                  disabled={tourUploading}
+                  variant="outline"
+                  className="mt-2.5 h-9 rounded-xl border-border px-3.5"
+                >
+                  {tourUploading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" /> Uploading…
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-4 w-4" /> Upload 360° photo
+                    </>
+                  )}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {form.tourScenes.map((s, i) => (
+                  <div
+                    key={`${s.src}-${i}`}
+                    className="flex gap-2.5 rounded-2xl border border-border p-2.5"
+                  >
+                    <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
+                      <Image
+                        src={s.src}
+                        alt={`Tour scene ${i + 1} preview`}
+                        fill
+                        sizes="96px"
+                        className="object-cover"
+                        unoptimized
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <Input
+                        value={s.label}
+                        onChange={(e) => setTourLabel(i, e.target.value)}
+                        placeholder="Scene name — e.g. House exterior, Living room…"
+                        className="h-9 rounded-xl border-border text-[12.5px] focus-visible:ring-ring/35"
+                        aria-label={`Name for tour scene ${i + 1}`}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[10.5px] text-neutral-400 dark:text-neutral-500">
+                          {s.src.startsWith("/api/media/")
+                            ? "Uploaded file"
+                            : "External URL"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeTourScene(i)}
+                          aria-label={`Remove tour scene ${i + 1}`}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[#E5484D]/15 hover:text-[#D5303B]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="flex flex-1 gap-2">
+                    <div className="relative flex-1">
+                      <Link2 className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
+                      <Input
+                        value={tourUrlDraft}
+                        onChange={(e) => setTourUrlDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addTourUrl();
+                          }
+                        }}
+                        placeholder="Paste 360° image URL…"
+                        className="h-10 rounded-xl border-border pl-9 text-[13px] focus-visible:ring-ring/35"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={addTourUrl}
+                      variant="outline"
+                      className="h-10 rounded-xl border-border px-3.5"
+                    >
+                      <ImagePlus className="h-4 w-4" /> Attach
+                    </Button>
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={() => tourFileRef.current?.click()}
+                    disabled={tourUploading}
+                    variant="outline"
+                    className="h-10 rounded-xl border-border px-3.5"
+                  >
+                    {tourUploading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" /> Uploading…
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-4 w-4" /> Upload file
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetTourScenes}
+                  className="inline-flex items-center gap-1.5 rounded-full px-1 text-[11.5px] font-medium text-neutral-400 transition-colors hover:text-[#D5303B] dark:text-neutral-500"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset — show the standard demo tour instead
+                </button>
+              </div>
+            )}
+            <p className="text-[11px] leading-relaxed text-neutral-400 dark:text-neutral-500">
+              How to make a real 360° photo: open the free{" "}
+              <span className="font-semibold text-neutral-500 dark:text-neutral-400">
+                Google Street View
+              </span>{" "}
+              app (any phone) or use a 360 camera — one photo per room / view,
+              then upload here. The ad updates instantly.
+            </p>
+            <input
+              ref={tourFileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void uploadTourFile(f);
+              }}
+            />
           </div>
         </div>
 

@@ -2825,3 +2825,20 @@ Work Log:
 
 Stage Summary:
 - Owner's exact ask shipped: every ad now carries its own 3D tour inside the listing page — pill on the photo + teaser banner, photoreal 360 scenes picked per category, drag/pinch/fullscreen on phone and desktop. Standalone tours page gone (real 404). Custom per-ad panoramas can now be attached via API (Property.tourScenes) when the owner records real ones — defaults cover everything until then.
+
+---
+Task ID: 134-R3
+Agent: main
+Task: owner asks "how do I add a REAL 3D tour of a house to an ad" — ship the missing admin capability + fix deleted upload route
+
+Work Log:
+- FOUND A LIVE REGRESSION while scoping: src/app/api/admin/upload/route.ts was deleted AGAIN by an automated patrol commit (084bf5b, same failure mode as 5cdcaf6 in October) — both admin-listing-drawer photo upload AND admin-settings uploads were 404 on live. Restored the route from git (34aab55) verbatim.
+- Upload route now has two pipelines via kind= form field: "photo" (default, unchanged: EXIF rotate → flatten → 1920px → 45° diagonal watermark → q82 mozjpeg) and NEW "tour" (360° panoramas: NO diagonal watermark — it would stretch across the whole sphere — cap 4096px, q80; keeps spheres crisp on mobile).
+- Admin drawer: new "3D Tour (360°)" section under Photos. Default state (tourScenes null): dashed info box "This ad shows a standard demo tour" + Upload button. Custom state: scene rows (2:1 thumbnail + inline label input + remove), upload / paste-URL add, "Reset — show the standard demo tour instead". First upload switches the ad to custom scenes; removing all scenes falls back to defaults automatically. Browser pre-shrink parametrized (maxLongEdge): photos 1920, panoramas 4096 (Vercel 4.5MB body safe).
+- Payload always sends tourScenes (null → API clears to category defaults; array → custom wins). PATCH route null-handling confirmed; IndexNow ping on save already in place — no API/schema changes needed (Property.tourScenes + POST/PATCH support existed since 134-R2).
+- Pipeline validated without auth/DB: temp script ran the exact tour-branch sharp steps on a real 2:1 panorama → 1440x720 out, 113KB, ratio 2.00.
+- Verified: lint clean; GET / compiles the full SPA bundle incl. drawer (200, 0 dev errors); POST /api/admin/upload unauthenticated probe → 401 JSON AFTER sharp import (module-load path proven, route registered); agent-browser public walkthrough on a live listing — unlock-gate cleared via localStorage clp_unlock (no CRM pollution), "360° 3D Tour" pill → scene chips (Plot & street / House exterior) → canvas renders → screenshot OK, 0 console errors.
+- Admin E2E of the drawer itself not possible in sandbox (no admin password available, hash untouchable) — drawer code follows the photos-manager patterns exactly and compiles clean.
+
+Stage Summary:
+- The owner can now attach a REAL 360° tour to any ad: capture 360° photos (Google Street View app, free, or a 360 camera) → Admin → edit listing → "3D Tour (360°)" → upload per scene (name each: exterior / plot / living…) → Save. Buyer opens the ad → real tour of THAT house inside the page. Restored upload route also un-breaks admin photo + settings uploads on live.
