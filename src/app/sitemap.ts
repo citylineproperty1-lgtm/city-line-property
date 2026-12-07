@@ -56,6 +56,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         changeFrequency: "daily",
         priority: 0.9,
       },
+      {
+        url: `${SITE}/tours`,
+        changeFrequency: "weekly",
+        priority: 0.7,
+      },
       ...areaUrls,
       ...rows.map((r) => ({
         url: `${SITE}/property/${r.id}`,
@@ -72,6 +77,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: new Date(),
         changeFrequency: "daily",
         priority: 1,
+      },
+      {
+        url: `${SITE}/tours`,
+        changeFrequency: "weekly",
+        priority: 0.7,
       },
       ...areaUrls,
     ];

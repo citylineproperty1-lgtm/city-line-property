@@ -12,6 +12,7 @@ import { ContactView } from "@/components/site/contact-view";
 import { SavedView } from "@/components/site/saved-view";
 import { AreasIndexView, AreaDetailView } from "@/components/site/areas-view";
 import { PrivacyView } from "@/components/site/privacy-view";
+import { ToursView } from "@/components/site/tours-view";
 import { AdminView } from "@/components/site/admin-view";
 import { ContactBubble } from "@/components/site/contact-bubble";
 import { AssistantWidget } from "@/components/site/assistant-widget";
@@ -37,6 +38,7 @@ const TITLES: Record<string, string> = {
   saved: "Saved Properties — City Line Property",
   areas: "Area Guides — Etihad Town Phase 1 & 2, Royal Enclave, Premier Enclave, Overseas Block | City Line Property",
   area: "Area Guide — Etihad Town, Lahore | City Line Property",
+  tours: "3D Tours — Walk Through Houses, Plots & Interiors in 360° | City Line Property",
   privacy: "Privacy Policy — City Line Property | Etihad Town, Lahore",
   admin: "City Line Property — Admin",
 };
@@ -52,6 +54,7 @@ const DESCRIPTIONS: Record<string, string> = {
   saved: "Your saved properties at City Line Property — Etihad Town, Lahore.",
   areas: "Area guides for Etihad Town Phase 1 & 2, Royal Enclave, Premier Enclave and Overseas Block, Lahore — prices, amenities & investment outlook.",
   area: "Area guide — property market, amenities & listings for this Etihad Town, Lahore neighbourhood. City Line Property, 1% commission.",
+  tours: "Walk through houses, residential plots and interiors in photoreal 360° — drag to look around. A 3D tour feature no other Pakistani property platform offers.",
   privacy: "How City Line Property handles your data — inquiries, browser-local storage and Google Analytics that only runs after you accept.",
   admin: "City Line Property admin panel.",
 };
@@ -187,6 +190,7 @@ export default function HomeShell() {
             {view.name === "saved" && <SavedView />}
             {view.name === "areas" && <AreasIndexView />}
             {view.name === "area" && <AreaDetailView slug={view.slug} />}
+            {view.name === "tours" && <ToursView />}
             {view.name === "privacy" && <PrivacyView />}
             {view.name === "admin" && <AdminView />}
           </motion.div>

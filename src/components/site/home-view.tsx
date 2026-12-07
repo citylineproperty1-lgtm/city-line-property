@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Image from "next/image";
-import { motion, useMotionValue, useScroll, useSpring, useTransform, type Variants } from "framer-motion";
+import { motion, useInView, useMotionValue, useScroll, useSpring, useTransform, type Variants } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -18,6 +18,7 @@ import { Monogram } from "@/components/site/logo";
 import RealMap, { type MapMarker } from "@/components/site/real-map";
 import { RequirementForm } from "@/components/site/requirement-form";
 import { PriceListLead } from "@/components/site/price-list-lead";
+import { PanoramaViewer } from "@/components/site/panorama-viewer";
 import { useAppStore } from "@/lib/store";
 import { AREAS, AREA_COORDS, BUSINESS, MARLA_SQFT, OFFICE_COORD, waLink, type SizeUnit } from "@/lib/business";
 import { trackWhatsAppClick } from "@/lib/analytics";
@@ -58,6 +59,7 @@ import {
   Sparkles,
   ArrowRight,
   Pencil,
+  Rotate3d,
   type LucideIcon,
 } from "lucide-react";
 
@@ -236,6 +238,11 @@ export function HomeView() {
   const [cats, setCats] = useState<CategoryDef[]>(CATEGORIES);
   const [typeCounts, setTypeCounts] = useState<Record<string, number>>({});
   const [areaCounts, setAreaCounts] = useState<Record<string, number>>({});
+
+  /* 3D tours teaser — the viewer (and the three.js chunk) only loads when
+     the section scrolls near the viewport. */
+  const toursGateRef = useRef<HTMLDivElement>(null);
+  const toursInView = useInView(toursGateRef, { once: true, margin: "400px" });
 
   useEffect(() => {
     fetch("/api/properties?featured=true&limit=6")
@@ -1216,6 +1223,54 @@ export function HomeView() {
                 if (slug) navigate({ name: "area", slug });
               }}
             />
+          </motion.div>
+        </motion.div>
+      </section>
+
+      {/* ================= 3D TOURS TEASER ================= */}
+      <section className="mx-auto w-full max-w-6xl px-4 pt-10 sm:px-6 sm:pt-20" aria-label="Walk through properties in 3D">
+        <motion.div variants={container} initial="hidden" whileInView="show" viewport={viewportOnce}>
+          <motion.div variants={item} className="grid gap-6 lg:grid-cols-[1fr_1.4fr] lg:items-center lg:gap-10">
+            <div>
+              <p className="text-[13px] font-semibold uppercase tracking-wider text-accent-foreground">A City Line first</p>
+              <h2 className="mt-1 text-[21px] font-semibold tracking-tight text-foreground sm:text-3xl">
+                Step inside in 3D.
+              </h2>
+              <p className="mt-3 text-[13.5px] leading-relaxed text-muted-foreground sm:text-[15px]">
+                Look all the way around a house, a plot or a finished interior —
+                photoreal 360° views you can drag and explore. No other property
+                platform in Pakistan shows you a place like this.
+              </p>
+              <ul className="mt-4 space-y-2 text-[13.5px] text-muted-foreground">
+                <li className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-teal-700" aria-hidden />
+                  House exteriors, plots and interiors
+                </li>
+                <li className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-teal-700" aria-hidden />
+                  Works on phone — share on WhatsApp
+                </li>
+              </ul>
+              <Button
+                onClick={() => navigate({ name: "tours" })}
+                className="mt-5 h-11 rounded-full bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-600"
+              >
+                <Rotate3d className="mr-1.5 h-4 w-4" aria-hidden />
+                Open 3D tours
+              </Button>
+            </div>
+            <motion.div variants={item} ref={toursGateRef} className="relative">
+              {toursInView ? (
+                <PanoramaViewer
+                  src="/images/tours/living-room.jpg"
+                  alt="360 degree panorama of a modern living room — drag to look around"
+                  label="Living room 3D tour preview"
+                  className="h-[300px] w-full sm:h-[380px]"
+                />
+              ) : (
+                <div className="h-[300px] w-full animate-pulse rounded-3xl bg-gradient-to-br from-muted to-accent sm:h-[380px]" aria-hidden />
+              )}
+            </motion.div>
           </motion.div>
         </motion.div>
       </section>

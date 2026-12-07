@@ -171,6 +171,13 @@ export function SiteFooter() {
             © {new Date().getFullYear()} City Line Property. All rights reserved.
             <span aria-hidden> · </span>
             <button
+              onClick={() => navigate({ name: "tours" })}
+              className="font-medium text-white/70 underline-offset-2 transition-colors hover:text-[#5EB9A9] hover:underline"
+            >
+              3D Tours
+            </button>
+            <span aria-hidden> · </span>
+            <button
               onClick={() => navigate({ name: "privacy" })}
               className="font-medium text-white/70 underline-offset-2 transition-colors hover:text-[#5EB9A9] hover:underline"
             >

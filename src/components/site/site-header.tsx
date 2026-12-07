@@ -6,7 +6,7 @@ import { useAppStore } from "@/lib/store";
 import { waLink, telLink, BUSINESS } from "@/lib/business";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { BadgePercent, Heart, Home, KeyRound, Mail, MapPin, Menu, Phone, Users } from "lucide-react";
+import { BadgePercent, Heart, Home, KeyRound, Mail, MapPin, Menu, Phone, Rotate3d, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { View } from "@/lib/store";
 import { Logo } from "@/components/site/logo";
@@ -16,6 +16,7 @@ import { ThemeToggle } from "@/components/site/theme-toggle";
 const NAV: { label: string; view: View; icon: React.ComponentType<{ className?: string }> }[] = [
   { label: "Home", view: { name: "home" }, icon: Home },
   { label: "Listings", view: { name: "properties" }, icon: KeyRound },
+  { label: "3D Tours", view: { name: "tours" }, icon: Rotate3d },
   { label: "Areas", view: { name: "areas" }, icon: MapPin },
   { label: "About", view: { name: "about" }, icon: Users },
   { label: "Contact", view: { name: "contact" }, icon: Mail },

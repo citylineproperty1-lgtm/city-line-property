@@ -140,6 +140,30 @@ export async function SeoContent() {
             </ul>
           </div>
 
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-primary">
+              360° Virtual Tours
+            </h3>
+            <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+              <li>
+                <a
+                  className="transition-colors hover:text-primary hover:underline"
+                  href="/tours"
+                >
+                  3D tours — walk through houses, plots and interiors in 360°
+                </a>
+              </li>
+              <li>
+                <a
+                  className="transition-colors hover:text-primary hover:underline"
+                  href="/tours"
+                >
+                  House exterior &amp; residential plot 360° views — drag to look around
+                </a>
+              </li>
+            </ul>
+          </div>
+
           {featured.length > 0 && (
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-primary">
