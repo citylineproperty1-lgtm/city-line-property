@@ -86,6 +86,20 @@ export async function POST(req: NextRequest) {
 
     const images = Array.isArray(body.images) ? body.images.map(String).filter(Boolean) : [];
     const amenities = Array.isArray(body.amenities) ? body.amenities.map(String).filter(Boolean) : [];
+    // Per-listing 3D tour scenes [{src, label}] — optional; null = category defaults
+    const tourScenes = Array.isArray(body.tourScenes)
+      ? JSON.stringify(
+          body.tourScenes
+            .filter((s: { src?: unknown }) => s && typeof s.src === "string" && s.src.trim())
+            .map((s: { src: string; label?: string }) => ({
+              src: String(s.src).trim(),
+              label:
+                typeof s.label === "string" && s.label.trim()
+                  ? s.label.trim().slice(0, 60)
+                  : "360° view",
+            }))
+        )
+      : null;
 
     const row = await db.property.create({
       data: {
@@ -104,6 +118,7 @@ export async function POST(req: NextRequest) {
         district,
         images: JSON.stringify(images),
         amenities: JSON.stringify(amenities),
+        tourScenes,
         featured: Boolean(body.featured),
         published: body.published === undefined ? true : Boolean(body.published),
         listingState: STATES.includes((body.listingState ?? "").toString())

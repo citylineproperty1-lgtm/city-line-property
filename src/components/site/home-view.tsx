@@ -1238,8 +1238,9 @@ export function HomeView() {
               </h2>
               <p className="mt-3 text-[13.5px] leading-relaxed text-muted-foreground sm:text-[15px]">
                 Look all the way around a house, a plot or a finished interior —
-                photoreal 360° views you can drag and explore. No other property
-                platform in Pakistan shows you a place like this.
+                photoreal 360° views you can drag and explore. Every listing on
+                City Line opens with its own 3D tour — no other property platform
+                in Pakistan shows you a place like this.
               </p>
               <ul className="mt-4 space-y-2 text-[13.5px] text-muted-foreground">
                 <li className="flex items-center gap-2">
@@ -1252,11 +1253,11 @@ export function HomeView() {
                 </li>
               </ul>
               <Button
-                onClick={() => navigate({ name: "tours" })}
+                onClick={() => navigate({ name: "properties" })}
                 className="mt-5 h-11 rounded-full bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-600"
               >
                 <Rotate3d className="mr-1.5 h-4 w-4" aria-hidden />
-                Open 3D tours
+                Browse listings with 3D tours
               </Button>
             </div>
             <motion.div variants={item} ref={toursGateRef} className="relative">

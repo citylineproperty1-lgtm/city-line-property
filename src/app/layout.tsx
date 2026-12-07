@@ -118,11 +118,6 @@ const AREAS_TITLE =
 const AREAS_DESCRIPTION =
   "Area guides for Etihad Town Phase 1 & 2, Royal Enclave, Premier Enclave and Overseas Block, Lahore — prices, amenities & investment outlook. Only 1% commission.";
 
-const TOURS_TITLE =
-  "3D Tours — Walk Through Houses, Plots & Interiors in 360° | City Line Property";
-const TOURS_DESCRIPTION =
-  "Walk through houses, residential plots and interiors in photoreal 360° — drag to look around. A 3D tour feature no other Pakistani property platform offers.";
-
 /**
  * Per-URL metadata, resolved server-side (no JS needed):
  *  - /property/<id> → the listing's title, price/area description, canonical
@@ -194,23 +189,6 @@ export async function generateMetadata(): Promise<Metadata> {
         description: AREAS_DESCRIPTION,
         alternates: { canonical: "/areas" },
         openGraph: { ...defaultMetadata.openGraph, title: AREAS_TITLE, description: AREAS_DESCRIPTION, url: `${SITE}/areas` },
-      };
-    }
-    if (target?.kind === "tours") {
-      return {
-        ...defaultMetadata,
-        title: TOURS_TITLE,
-        description: TOURS_DESCRIPTION,
-        keywords: [
-          "3D property tour Lahore",
-          "360 virtual tour Etihad Town",
-          "3D house view Lahore",
-          "plot 3D view",
-          "virtual property tour Pakistan",
-          ...defaultMetadata.keywords,
-        ],
-        alternates: { canonical: "/tours" },
-        openGraph: { ...defaultMetadata.openGraph, title: TOURS_TITLE, description: TOURS_DESCRIPTION, url: `${SITE}/tours` },
       };
     }
     if (target?.kind === "area") {

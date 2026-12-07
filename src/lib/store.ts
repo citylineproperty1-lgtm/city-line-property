@@ -17,7 +17,6 @@ export type View =
   | { name: "saved" }
   | { name: "areas" }
   | { name: "area"; slug: string }
-  | { name: "tours" }
   | { name: "privacy" }
   | { name: "admin" };
 
@@ -111,7 +110,6 @@ export function hashToView(hash: string): View | null {
     case "about":
     case "contact":
     case "saved":
-    case "tours":
     case "privacy":
     case "admin":
       return { name: head } as View;
@@ -138,7 +136,6 @@ export function viewFromPathname(): View | null {
   if (m) return { name: "property", id: m[1] };
   if (path === "/properties") return { name: "properties" };
   if (path === "/areas") return { name: "areas" };
-  if (path === "/tours") return { name: "tours" };
   const a = /^\/areas\/([a-z0-9-]+)$/.exec(path);
   if (a) return { name: "area", slug: a[1] };
   return null;
@@ -156,7 +153,6 @@ export function pathForView(v: View): string | null {
   if (v.name === "properties") return "/properties";
   if (v.name === "areas") return "/areas";
   if (v.name === "area") return `/areas/${(v as { slug: string }).slug}`;
-  if (v.name === "tours") return "/tours";
   return null;
 }
 

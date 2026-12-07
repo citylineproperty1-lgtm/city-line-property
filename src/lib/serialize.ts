@@ -1,5 +1,6 @@
 import type { Property as DbProperty } from "@prisma/client";
 import type { Property } from "./types";
+import { parseTourScenes } from "./tours";
 
 export function serializeProperty(p: DbProperty): Property {
   return {
@@ -19,6 +20,7 @@ export function serializeProperty(p: DbProperty): Property {
     district: p.district,
     images: JSON.parse(p.images),
     amenities: JSON.parse(p.amenities),
+    tourScenes: parseTourScenes(p.tourScenes),
     featured: p.featured,
     listingState: p.listingState as Property["listingState"],
     published: p.published,

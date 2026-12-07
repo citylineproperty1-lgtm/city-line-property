@@ -39,8 +39,7 @@ export type SeoPathTarget =
   | { kind: "property"; id: string }
   | { kind: "properties" }
   | { kind: "areas" }
-  | { kind: "area"; slug: string }
-  | { kind: "tours" };
+  | { kind: "area"; slug: string };
 
 export function parseSeoPath(path: string | null): SeoPathTarget | null {
   if (!path) return null;
@@ -50,7 +49,6 @@ export function parseSeoPath(path: string | null): SeoPathTarget | null {
   if (/^\/areas\/?$/.test(path)) return { kind: "areas" };
   const a = /^\/areas\/([a-z0-9-]+)\/?$/.exec(path);
   if (a) return { kind: "area", slug: a[1] };
-  if (/^\/tours\/?$/.test(path)) return { kind: "tours" };
   return null;
 }
 

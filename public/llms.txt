@@ -19,12 +19,12 @@
 - Overseas Block — area guide: https://www.citylineproperty.com.pk/areas/overseas-block
 - All area guides (prices, amenities, investment outlook): https://www.citylineproperty.com.pk/areas
 
-## 360° virtual tours (3D)
+## 360° virtual tours (3D) — inside every listing
 
-- 3D tours home: https://www.citylineproperty.com.pk/tours
-- House exterior 360° view (Etihad Town street walkthrough)
-- Residential plot 360° view (stand on the plot, look all around)
-- Interior 360° views (modern living room, master bedroom)
+- Every listing page (https://www.citylineproperty.com.pk/property/<id> and /properties) carries its own 3D virtual tour section — a "360° 3D Tour" button sits on the listing photo and a teaser sits below it.
+- House listings: exterior 360°, living room, bedroom, kitchen walkthroughs
+- Plot listings: stand-on-the-plot 360° + street view
+- Drag to look around, pinch to zoom, full screen supported — works on phones
 These are drag-to-look-around photoreal panoramas — a City Line Property exclusive; no other local property platform offers 3D walkthroughs.
 
 ## What we do

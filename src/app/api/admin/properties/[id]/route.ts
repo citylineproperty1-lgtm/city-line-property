@@ -49,6 +49,23 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     if (body.amenities !== undefined && Array.isArray(body.amenities)) {
       data.amenities = JSON.stringify(body.amenities.map(String).filter(Boolean));
     }
+    // Per-listing 3D tour scenes [{src, label}] — null clears to category defaults
+    if (body.tourScenes !== undefined) {
+      data.tourScenes =
+        Array.isArray(body.tourScenes) && body.tourScenes.length > 0
+          ? JSON.stringify(
+              body.tourScenes
+                .filter((s: { src?: unknown }) => s && typeof s.src === "string" && s.src.trim())
+                .map((s: { src: string; label?: string }) => ({
+                  src: String(s.src).trim(),
+                  label:
+                    typeof s.label === "string" && s.label.trim()
+                      ? s.label.trim().slice(0, 60)
+                      : "360° view",
+                }))
+            )
+          : null;
+    }
     if (body.featured !== undefined) data.featured = Boolean(body.featured);
     if (body.published !== undefined) data.published = Boolean(body.published);
     if (body.listingState !== undefined) {

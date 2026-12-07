@@ -148,17 +148,17 @@ export async function SeoContent() {
               <li>
                 <a
                   className="transition-colors hover:text-primary hover:underline"
-                  href="/tours"
+                  href="/properties"
                 >
-                  3D tours — walk through houses, plots and interiors in 360°
+                  Every listing opens with its own 3D tour — houses, plots and interiors in 360°
                 </a>
               </li>
               <li>
                 <a
                   className="transition-colors hover:text-primary hover:underline"
-                  href="/tours"
+                  href="/areas"
                 >
-                  House exterior &amp; residential plot 360° views — drag to look around
+                  Etihad Town area guides — streets, prices and the blocks we cover
                 </a>
               </li>
             </ul>

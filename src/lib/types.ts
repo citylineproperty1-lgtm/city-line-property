@@ -20,6 +20,12 @@ export type PropertyType =
   | "for-rent"
   | string;
 
+/** One 360° panorama scene inside a listing's 3D tour. */
+export interface TourSceneRef {
+  src: string;
+  label: string;
+}
+
 export interface Property {
   id: string;
   title: string;
@@ -37,6 +43,8 @@ export interface Property {
   district: string;
   images: string[];
   amenities: string[];
+  // Admin-set 360° tour scenes (null → category defaults, see lib/tours.ts)
+  tourScenes: TourSceneRef[] | null;
   featured: boolean;
   listingState: ListingState;
   published: boolean;

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,12 +40,25 @@ import {
   Check,
   Maximize2,
   Printer,
+  Rotate3d,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { BUSINESS, formatAreaBoth, waLink } from "@/lib/business";
 import { Lightbox } from "@/components/site/lightbox";
 import { DetailUnlockGate } from "@/components/site/detail-unlock";
+import { resolveTourScenes } from "@/lib/tours";
+import { trackEvent } from "@/lib/analytics";
+
+/**
+ * 360° panorama viewer — three.js is dynamically imported INSIDE the viewer
+ * component, so it never reaches the page bundle until a tour is opened.
+ * Loaded on demand (ssr:false) when the visitor starts the tour.
+ */
+const PanoramaViewer = dynamic(
+  () => import("@/components/site/panorama-viewer").then((m) => m.PanoramaViewer),
+  { ssr: false }
+);
 
 /** Clipboard write with a legacy fallback; returns false if both fail. */
 async function copyLink(text: string): Promise<boolean> {
@@ -77,6 +91,10 @@ export function PropertyDetailView({ id }: { id: string }) {
   const [imgIndex, setImgIndex] = useState(0);
   const [notFound, setNotFound] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  // Per-listing 3D tour (360°) — opened from the gallery pill or the teaser
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourScene, setTourScene] = useState(0);
+  const tourSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const load = () => {
@@ -202,6 +220,29 @@ export function PropertyDetailView({ id }: { id: string }) {
 
   const isFav = favorites.includes(property.id);
   const isRent = property.status === "RENT";
+  // Every ad carries its own 3D tour — admin-set scenes when present,
+  // otherwise a category-appropriate default set (see lib/tours.ts).
+  // Cheap pure call (no hooks — this component early-returns above).
+  const tourScenes = resolveTourScenes(property.tourScenes, property.type);
+
+  const openTour = () => {
+    if (!tourOpen) {
+      setTourOpen(true);
+      setTourScene(0);
+      trackEvent("tour_open", { property: property.id });
+      // Wait for the section to expand, then bring the viewer into view.
+      window.setTimeout(() => {
+        tourSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 120);
+    } else {
+      tourSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
+  const pickTourScene = (i: number) => {
+    setTourScene(i);
+    trackEvent("tour_view", { property: property.id, scene: tourScenes[i]?.label });
+  };
   const facts = [
     { icon: BedDouble, label: "Bedrooms", value: property.beds > 0 ? String(property.beds) : "—" },
     { icon: Bath, label: "Bathrooms", value: property.baths > 0 ? String(property.baths) : "—" },
@@ -272,9 +313,21 @@ export function PropertyDetailView({ id }: { id: string }) {
               </button>
             </>
           )}
-          <span className="absolute bottom-4 left-4 rounded-full bg-neutral-900/75 px-2.5 py-1 text-[11.5px] font-semibold tabular-nums text-white backdrop-blur print:hidden">
-            {imgIndex + 1} / {property.images.length}
-          </span>
+          <div className="absolute bottom-4 left-4 flex items-center gap-2 print:hidden">
+            <span className="rounded-full bg-neutral-900/75 px-2.5 py-1 text-[11.5px] font-semibold tabular-nums text-white backdrop-blur">
+              {imgIndex + 1} / {property.images.length}
+            </span>
+            {tourScenes.length > 0 && (
+              <button
+                onClick={openTour}
+                className="brand-gradient flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(15,118,110,0.7)] transition-all hover:opacity-95 active:scale-95"
+                aria-label="Open the 3D virtual tour of this property"
+              >
+                <Rotate3d className="h-3.5 w-3.5" />
+                360° 3D Tour
+              </button>
+            )}
+          </div>
           <button
             onClick={() => setLightboxOpen(true)}
             className="absolute bottom-4 right-4 flex h-10 items-center gap-1.5 rounded-full bg-white/90 px-3.5 text-[12px] font-semibold text-neutral-700 shadow-sm backdrop-blur transition-all hover:bg-white active:scale-95 print:hidden"
@@ -325,6 +378,99 @@ export function PropertyDetailView({ id }: { id: string }) {
           onIndexChange={setImgIndex}
         />
       </motion.div>
+
+      {/* ================= 3D VIRTUAL TOUR (per listing) ================= */}
+      {tourScenes.length > 0 && (
+        <motion.section
+          ref={tourSectionRef}
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.08 }}
+          aria-label="3D virtual tour of this property"
+          className="mt-6 scroll-mt-24 print:hidden"
+        >
+          {/* Open: scene chips + interactive viewer · Closed: teaser — the visible "3D tour" option on every ad */}
+          {tourOpen ? (
+            <div>
+              {/* Scene chips — the rooms / angles of THIS listing's tour */}
+              <div
+                className="flex gap-2 overflow-x-auto pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                role="tablist"
+                aria-label="Choose a 360° scene"
+              >
+                {tourScenes.map((s, i) => {
+                  const active = i === tourScene;
+                  return (
+                    <button
+                      key={s.src + i}
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => pickTourScene(i)}
+                      className={cn(
+                        "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-semibold transition-all",
+                        active
+                          ? "border-transparent bg-primary text-primary-foreground shadow-sm"
+                          : "border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-primary"
+                      )}
+                    >
+                      <Rotate3d className="h-3.5 w-3.5" aria-hidden />
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-3">
+                <PanoramaViewer
+                  key={tourScenes[tourScene]?.src}
+                  src={tourScenes[tourScene]?.src ?? ""}
+                  alt={`360 degree view — ${tourScenes[tourScene]?.label ?? "3D tour"} of ${property.title}, ${property.district}, Lahore`}
+                  label={`${tourScenes[tourScene]?.label ?? "360° view"} — ${property.title}`}
+                  className="h-[340px] w-full sm:h-[460px] lg:h-[540px]"
+                />
+              </div>
+              <p className="mt-3 text-center text-[13px] text-muted-foreground">
+                Drag to look around · pinch or buttons to zoom · full screen supported —
+                photoreal 360° of {property.title} ({property.reference}).
+              </p>
+            </div>
+          ) : (
+            <button
+              onClick={openTour}
+              className="group relative block w-full overflow-hidden rounded-3xl border border-border text-left shadow-sm"
+              aria-label="Start the 3D virtual tour of this property"
+            >
+              <div className="relative h-44 w-full sm:h-56">
+                <Image
+                  src={tourScenes[0].src}
+                  alt=""
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 1024px"
+                  className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/85 via-neutral-950/35 to-neutral-950/20" />
+                <div className="absolute inset-0 flex flex-col justify-end p-5 sm:p-6">
+                  <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur ring-1 ring-white/25">
+                    <Rotate3d className="h-3.5 w-3.5" aria-hidden />
+                    360° Virtual Tour — a City Line first
+                  </span>
+                  <p className="mt-2.5 text-lg font-bold text-white sm:text-xl">
+                    Walk through this property in 3D
+                  </p>
+                  <p className="mt-1 max-w-lg text-[13px] leading-relaxed text-white/80">
+                    Drag to look all the way around — outside, the plot and every
+                    finished room. Nothing else in the market shows you the place
+                    like this.
+                  </p>
+                  <span className="brand-gradient mt-3.5 inline-flex w-fit items-center gap-1.5 rounded-full px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-[0_8px_22px_-8px_rgba(15,118,110,0.65)] transition-all group-hover:opacity-95">
+                    <Rotate3d className="h-4 w-4" aria-hidden />
+                    Start 3D tour
+                  </span>
+                </div>
+              </div>
+            </button>
+          )}
+        </motion.section>
+      )}
 
       {/* Option A soft gate — asks name+phone once to unlock details (see detail-unlock.tsx) */}
       <DetailUnlockGate property={property}>

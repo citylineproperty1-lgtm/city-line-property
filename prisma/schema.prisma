@@ -40,6 +40,9 @@ model Property {
   images       String
   // JSON string array of amenity names
   amenities    String
+  // JSON string array of 3D tour scenes [{src, label}] — per-listing
+  // 360° panoramas. null → defaults by category (src/lib/tours.ts).
+  tourScenes   String?
   featured     Boolean     @default(false)
   // Inventory availability: AVAILABLE | RESERVED | SOLD | RENTED
   listingState String      @default("AVAILABLE")

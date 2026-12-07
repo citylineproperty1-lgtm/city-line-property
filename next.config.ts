@@ -51,7 +51,6 @@ const nextConfig: NextConfig = {
       { source: "/properties", destination: "/" },
       { source: "/areas", destination: "/" },
       { source: "/areas/:slug", destination: "/" },
-      { source: "/tours", destination: "/" },
     ];
   },
   async headers() {
@@ -115,12 +114,6 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/areas/:slug",
-        headers: [
-          { key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=600" },
-        ],
-      },
-      {
-        source: "/tours",
         headers: [
           { key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=600" },
         ],
