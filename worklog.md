@@ -2805,3 +2805,23 @@ Work Log:
 
 Stage Summary:
 - Site now has a genuine differentiator: photoreal 360° walkthroughs at /tours (real, indexable URL), surfaced in header, footer, homepage teaser and sitemap. Future upgrade path: per-listing tours (owner records real panoramas with a phone 360 app → attach image URL per property, viewer is ready for it).
+
+---
+Task ID: 134-R2
+Agent: main
+Task: owner clarification — "no no, i want, when user click on ad for view there he sees an option of 3d tour, of that particular thing, each ad has its 3d view, NOT an extra 3d view option outside"
+
+Work Log:
+- Read the pivot correctly: the standalone /tours page (previous commit 4312882) is NOT what the owner wants — the 3D tour must live INSIDE each listing detail page, one per ad. Removed the standalone surface, kept the viewer tech.
+- PER-LISTING TOUR: property-detail.tsx now shows (a) a "360° 3D Tour" brand-gradient pill ON the gallery photo (next to the photo counter, print-hidden) and (b) a teaser banner below the gallery (first panorama as cover + "Walk through this property in 3D" + Start button). Either opens the tour: scene chips (role=tablist) + PanoramaViewer (next/dynamic ssr:false — three.js only loads when the visitor opens a tour). openTour scrolls the section into view; trackEvent("tour_open" {property}) + ("tour_view" {property, scene}).
+- SCENES: new src/lib/tours.ts — resolveTourScenes(customRaw, type): admin custom JSON wins, else category defaults: houses→[exterior, living, bedroom, kitchen], apartments/flat-studio/for-rent→[living, bedroom, kitchen(, exterior)], residential/commercial-plots & halls→[plot, exterior], generic fallback. Every ad gets a tour, zero admin action needed.
+- DATA: Prisma Property.tourScenes String? (JSON [{src,label}]) pushed to Supabase (nullable, non-breaking, db:push OK); serializeProperty parses via parseTourScenes (junk-safe → null); admin POST/PATCH accept tourScenes (empty array/null → back to defaults). Admin UI field intentionally deferred — API is ready.
+- 5th panorama kitchen.jpg generated (1344x768 → sharp cover-resize 1440x720 q78, 130KB) so house interiors now cover living/bed/kitchen.
+- STANDALONE /tours REMOVED everywhere: tours-view.tsx deleted; store.ts View union + hash + pathname + pathForView; home-shell import/meta/render; header nav item; footer bottom-bar link; seo-path kind+parse; layout TOURS meta branch; middleware matcher; next.config rewrite + cache headers; sitemap both branches; seo-content /tours links → /properties + /areas; home teaser CTA → navigate properties ("Browse listings with 3D tours"); llms.txt section rewritten to per-listing tours. /tours now falls through to the branded real 404.
+- Verified (agent-browser, dev): house listing pill+teaser+viewer+4 chips, drag rotates view, scene switch works; plot listing gets [Plot & street, House exterior]; mobile 390px pill+chips+viewer fit; /tours → HTTP 404 + branded page; homepage nav clean + CTA navigates to /properties. NOTE: DetailUnlockGate auto-modal still pops on first visit (pre-existing soft gate) — tour stays usable after "Maybe later".
+- Lint clean; sitemap 0 "tours" refs; all real URLs 200 locally.
+- LIVE: bb4fbd6 deployed + health-verified; /tours 404 live; 5 panoramas 200 live; live browser walkthrough (pill → teaser → viewer → drag) all pass, 0 console errors.
+- IndexNow re-ping: 21/21 accepted (18 listing URLs — content changed, /, /properties, /tours removal re-crawl). Sitemap self-updates (DB-driven); Google drops /tours on next crawl.
+
+Stage Summary:
+- Owner's exact ask shipped: every ad now carries its own 3D tour inside the listing page — pill on the photo + teaser banner, photoreal 360 scenes picked per category, drag/pinch/fullscreen on phone and desktop. Standalone tours page gone (real 404). Custom per-ad panoramas can now be attached via API (Property.tourScenes) when the owner records real ones — defaults cover everything until then.
