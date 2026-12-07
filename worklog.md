@@ -2785,3 +2785,23 @@ Work Log:
 
 Stage Summary:
 - "GOI" closed: OG share image live and wired per-URL; Google indexing confirmed started (site found in Google), Bing re-seeded 26/26, sitemap self-maintaining from Supabase DB. Remaining growth lever is owner's GSC request-indexing clicks + time + WhatsApp/Facebook sharing (OG card makes shares look professional).
+
+---
+Task ID: 134
+Agent: main
+Task: "insert 3d view of house, plot, house inner view — 3d form that looks real, not done by any other platform" (owner request)
+
+Work Log:
+- Approach chosen: photoreal 360° panorama walkthroughs (drag-to-look-around) rendered on a three.js equirectangular sphere — this is what reads as "real 3D" in a browser and is exactly the feature no local property platform has. (True GLB model viewers were rejected: AI image gen cannot produce models, and primitive-built 3D houses look cartoonish, not "real".)
+- Generated 4 equirectangular panoramas via z-ai SDK (1344x768 — 1440x720 fails server-side per Task 1; sharp-resized to true 2:1 1440x720, mozjpeg q78 ≈ 105-114KB each): house-exterior (Etihad-style street), plot (standing on an empty plot), living-room, bedroom → public/images/tours/.
+- NEW src/components/site/panorama-viewer.tsx: three.js sphere (scale -1) + SRGB texture, pointer-drag (mouse+touch unified), pinch zoom, wheel zoom (fov 45-95), keyboard arrows/+/-, auto-rotate after 3.5s idle (toggleable), reset, fullscreen, loading spinner, WebGL-fallback to <img>. three.js is DYNAMICALLY IMPORTED inside the effect so it stays out of the main bundle; home teaser additionally gates mounting behind useInView (once, 400px margin). Initial lon=90 puts the AI seam (~lon 15-30) off the opening frame. Full dispose/cleanup on unmount and on src change (tab switches).
+- NEW src/components/site/tours-view.tsx: hero ("Step inside before you visit." + 360° badge), 4 role=tab pills (Building2/LandPlot/Sofa/BedDouble), viewer h-380→560, per-tour blurb, 3 how-it-works cards, dark gradient-border CTA strip (call + browse listings). trackEvent("tour_view") per tab.
+- Wiring: store.ts View union + hashToView + viewFromPathname + pathForView ("tours"); home-shell TITLES/DESCRIPTIONS + render branch; header NAV "3D Tours" (Rotate3d icon) between Listings and Areas; footer bottom-bar link next to Privacy Policy; home teaser section "Step inside in 3D." between map and Why-Us with lazy viewer.
+- SEO plumbing for /tours real URL: next.config rewrite + edge-cache headers; middleware matcher + seo-path parseSeoPath {kind:"tours"}; layout.generateMetadata branch (title/desc/keywords 3D-tour targeted/canonical/OG); sitemap.ts +/tours (27 URLs) incl. fallback path; seo-content new "360° Virtual Tours" internal-link column; llms.txt new "360° virtual tours (3D)" GEO section.
+- INCIDENT during dev: sandbox rewrote .env to the SQLite template around server boot → PrismaClient initialized with bad URL and the global cache kept it broken (all /api 500). Fixed by restarting dev via dev.sh (its ENV-HEAL restored Supabase .env) — root cause known from Task 57.
+- Verified in agent-browser: /tours desktop drag changes view (hint chip auto-hides), tabs swap panoramas, plot + living-room render photoreal, mobile 390px layout + scrollable tabs clean, home teaser lazy-mounts on scroll; 0 console errors (only pre-existing LCP/scroll warnings); /tours SSR title/description/canonical correct; sitemap 27 locs; dead-URL 404 intact.
+- Live: 4312882 deployed + verified (health sha, /tours 200 + canonical, 4 panoramas 200, sitemap 27, IndexNow accepted /tours).
+- Push note: gateway duplicated the Task 133 worklog commit on origin again → pull --rebase (checkout dev.pid first) resolved cleanly.
+
+Stage Summary:
+- Site now has a genuine differentiator: photoreal 360° walkthroughs at /tours (real, indexable URL), surfaced in header, footer, homepage teaser and sitemap. Future upgrade path: per-listing tours (owner records real panoramas with a phone 360 app → attach image URL per property, viewer is ready for it).
