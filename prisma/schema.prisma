@@ -102,6 +102,17 @@ model Lead {
   // JSON array of CRM activity entries [{at, type, detail}] — appended on
   // status changes, note edits, follow-ups and WhatsApp (re)sends.
   activities      String    @default("[]")
+  // Phase 3 — AI triage (auto-filled on intake via src/lib/lead-triage.ts,
+  // re-runnable from the CRM panel). Never blocks lead creation.
+  aiSummary    String?
+  // HOT | WARM | COLD
+  aiPriority   String?
+  // BUY | SELL | RENT | COMMERCIAL_RENT | INVEST | OTHER
+  aiIntent     String?
+  // URDU | ENGLISH | UNKNOWN — customer's preferred language (AI guess;
+  // the first WhatsApp opener still explicitly asks, per owner spec).
+  aiLanguage   String?
+  aiAnalyzedAt DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 }
@@ -170,4 +181,33 @@ model PendingRemoval {
   reference String   @unique
   token     String
   expiresAt DateTime
+}
+
+// Phase 2 — B2B finder: companies discovered by web search that could lease
+// commercial floors / office space (IT, software, sales & call-center firms
+// in Lahore). Found via POST /api/admin/b2b/find, pitched from the panel.
+model B2BProspect {
+  id          String    @id @default(cuid())
+  companyName String
+  industry    String    @default("")
+  website     String    @default("")
+  email       String    @default("")
+  phone       String    @default("")
+  address     String    @default("")
+  // Headcount hint when known, e.g. "50-200 staff"
+  size        String    @default("")
+  city        String    @default("Lahore")
+  // Where the company was found (source result URL) + the search that found it
+  sourceUrl   String    @default("")
+  sourceQuery String    @default("")
+  // NEW | EMAILED | REPLIED | INTERESTED | MEETING | NOT_INTERESTED | CLOSED
+  status      String    @default("NEW")
+  // AI-generated B2B pitch email (English) — editable in the panel
+  pitchDraft  String?
+  pitchAt     DateTime?
+  notes       String?
+  // Append-only activity log, same shape as Lead.activities
+  activities  String    @default("[]")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }

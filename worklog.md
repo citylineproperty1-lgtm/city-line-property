@@ -2859,3 +2859,22 @@ Work Log:
 
 Stage Summary:
 - City Line now has an AI sales copilot: every lead in the CRM gets a personalized bilingual WhatsApp follow-up (with real matching inventory + 3D tour hook) in one tap. Owner sends from his own number — safe, no API, no ban risk. Phase 2/3 hooks documented.
+
+---
+Task ID: 135-P2P3
+Agent: main
+Task: Phase 2 (B2B floor-leasing finder) + Phase 3 (auto CRM triage + daily owner report)
+
+Work Log:
+- SCHEMA: new B2BProspect model (companyName/industry/website/email/phone/address/size/sourceUrl/status pipeline NEW→EMAILED→REPLIED→INTERESTED→MEETING/NOT_INTERESTED/CLOSED, pitchDraft, activities JSON) + Lead AI-triage fields (aiSummary/aiPriority/aiIntent/aiLanguage/aiAnalyzedAt). db:push to Supabase OK; required dev-server restart (stale Prisma client → db.b2BProspect undefined in already-running process).
+- PHASE 2 lib (src/lib/b2b.ts): findProspects(topic it|sales|office, queryOverride) = web_search (SDK functions.invoke, 2 queries) → LLM structuring (strict prompt: Lahore-only companies, exclude job boards/directories/news, never invent emails) → dedupe vs DB (normName + website host) → createManyAndReturn. generatePitchEmail() = English B2B email (Subject line + ≤160-word body, generic sizes "1,000-5,000 sqft" OK, specific buildings/prices forbidden, correct contact constants from BUSINESS).
+- PHASE 2 API: POST /api/admin/b2b/find (maxDuration 60), GET /api/admin/b2b/prospects (q+status filters), PATCH/DELETE /api/admin/b2b/prospects/[id] (status/contact/notes/pitchDraft edits + activity log), POST /api/admin/b2b/prospects/[id]/pitch. src/lib/prospect-activity.ts mirrors lead-activity.
+- PHASE 3 triage (src/lib/lead-triage.ts): triageLead() LLM → {HOT|WARM|COLD, BUY|SELL|RENT|COMMERCIAL_RENT|INVEST|OTHER, URDU|ENGLISH|UNKNOWN, ≤18-word summary} + auto followUpAt = +2 days 10:00 for untouched NEW leads (owner's Phase 1 rule) + activity entry. Hooked into public POST /api/leads via next/server after() (serverless-safe, never blocks intake). POST /api/admin/leads/[id]/triage to re-run.
+- PHASE 3 daily report (src/lib/daily-report.ts): buildDailyReport() = real numbers (new leads today PKT, hot open, follow-ups due/overdue, visits today, B2B funnel) + deterministic WhatsApp-style briefing + AI "focus today" (2-4 lines, numbers-only honesty rule). pushOwnerMessage() reuses webhook_url bridge ({MESSAGE} CallMeBot GET or POST JSON). Snapshot stored in Setting last_daily_report. GET/POST /api/admin/reports/daily. GET /api/cron/daily-report for Vercel cron (CRON_SECRET enforced when set; idempotent one-push-per-PKT-day) + vercel.json cron "0 2 * * *" (=07:00 PKT).
+- UI: new admin tab "B2B Finder" (Briefcase icon; topic Segmented + custom query + Find companies; prospect cards with status Select, AI Write pitch / Rewrite, expandable editable draft (Copy / Open in email mailto with subject+body), notes inline save, delete confirm; max-h scroll list). Overview: Daily report card (6 stat chips, AI focus block, collapsible full WhatsApp text, Copy + gold "Send to my WhatsApp" buttons, sent-today stamp). Leads cards: AI triage row (HOT/WARM/COLD chip, intent label, "Speaks Urdu/English", italic summary, Re-check button). types.ts: B2BProspect/B2BFindResult/DailyReportData + Lead ai fields.
+- VERIFIED: lint clean; all new routes 401-guarded (405 on POST-only GET probes); /api/cron/daily-report ran end-to-end on live DB (ok, snapshot saved, push SKIPPED=no webhook configured — expected); temp script (.zscripts/tmp/b2b-find-test.ts) ran real finder → 11 real Lahore IT companies added (Systems Ltd, Square63, Contour Software…, 4 real emails from snippets), pitch email clean, triage on throwaway Roman-Urdu lead → HOT/BUY/URDU + followUpAt +2d, lead deleted after. Browser: admin login screen renders (owner's password unknown → auth E2E not possible; default creds correctly rejected, no hash touched), 0 console errors, home 200.
+- NOTE: 11 starter prospects intentionally left in the pipeline as a working demo for the owner.
+
+Stage Summary:
+- Phase 2: one click finds real Lahore companies and builds a floor-leasing pipeline; AI drafts each pitch email; owner sends manually (mailto/copy) — no cold-message automation, no ban risk.
+- Phase 3: every new lead auto-triaged (priority/intent/language/summary + 2-day reminder), CRM cards show it, and the owner gets a morning WhatsApp report (auto via webhook bridge when configured, or Copy/Send from Overview).

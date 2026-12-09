@@ -74,6 +74,11 @@ export async function GET(req: NextRequest) {
           waError: r.waError,
           followUpAt: toIso(r.followUpAt),
           lastContactedAt: toIso(r.lastContactedAt),
+          aiSummary: r.aiSummary,
+          aiPriority: r.aiPriority,
+          aiIntent: r.aiIntent,
+          aiLanguage: r.aiLanguage,
+          aiAnalyzedAt: toIso(r.aiAnalyzedAt),
           activities: activitiesById[r.id] ?? [],
           createdAt: r.createdAt.toISOString(),
         };

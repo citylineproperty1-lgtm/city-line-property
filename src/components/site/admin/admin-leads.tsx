@@ -125,6 +125,21 @@ function LeadTimeline({ activities }: { activities?: LeadActivity[] }) {
   );
 }
 
+/* Phase 3 — AI triage chips */
+const AI_PRIORITY_CHIP: Record<string, string> = {
+  HOT: "bg-[#E5484D]/10 text-[#D5303B] dark:text-[#F26B6F]",
+  WARM: "bg-[#FF9500]/12 text-[#B25000] dark:text-[#FFB25C]",
+  COLD: "bg-neutral-500/10 text-neutral-500 dark:text-neutral-400",
+};
+const AI_INTENT_LABEL: Record<string, string> = {
+  BUY: "Wants to buy",
+  SELL: "Wants to sell",
+  RENT: "Wants to rent (home)",
+  COMMERCIAL_RENT: "Office / floor rent",
+  INVEST: "Investor",
+  OTHER: "General inquiry",
+};
+
 export function AdminLeads({ api }: { api: AdminApi }) {
   const [state, setState] = useState<{ key: string; leads: Lead[] } | null>(null);
   const [reload, setReload] = useState(0);
@@ -140,6 +155,8 @@ export function AdminLeads({ api }: { api: AdminApi }) {
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [aiDrafts, setAiDrafts] = useState<Record<string, { matches: string[] } | null>>({});
   const [aiTexts, setAiTexts] = useState<Record<string, string>>({});
+  /* AI triage re-check (Phase 3) */
+  const [triageBusyId, setTriageBusyId] = useState<string | null>(null);
 
   const key = `leads-${reload}`;
 
@@ -344,6 +361,30 @@ export function AdminLeads({ api }: { api: AdminApi }) {
       toast.success("Message copied");
     } catch {
       toast.error("Copy failed — please select the text manually");
+    }
+  };
+
+  /* ---- AI triage (Phase 3): priority / intent / language / summary ---- */
+
+  const rerunTriage = async (lead: Lead) => {
+    setTriageBusyId(lead.id);
+    try {
+      const d = await api<{ priority: string; intent: string; language: string; summary: string }>(
+        `/api/admin/leads/${lead.id}/triage`,
+        { method: "POST" }
+      );
+      updateLead(lead.id, {
+        aiPriority: d.priority,
+        aiIntent: d.intent,
+        aiLanguage: d.language,
+        aiSummary: d.summary,
+        aiAnalyzedAt: new Date().toISOString(),
+      });
+      toast.success("AI triage updated");
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setTriageBusyId(null);
     }
   };
 
@@ -646,6 +687,49 @@ export function AdminLeads({ api }: { api: AdminApi }) {
                         <span className="truncate">{lead.property.title}</span>
                       </span>
                     )}
+                  </div>
+
+                  {/* Row 2.5: AI triage (Phase 3) — priority, intent, language */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                    {lead.aiPriority && (
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold ${AI_PRIORITY_CHIP[lead.aiPriority] ?? AI_PRIORITY_CHIP.WARM}`}
+                        title="AI priority — set automatically on intake"
+                      >
+                        {lead.aiPriority}
+                      </span>
+                    )}
+                    {lead.aiIntent && (
+                      <span className="rounded-full bg-accent px-2.5 py-1 text-[10.5px] font-semibold text-accent-foreground">
+                        {AI_INTENT_LABEL[lead.aiIntent] ?? lead.aiIntent}
+                      </span>
+                    )}
+                    {lead.aiLanguage && lead.aiLanguage !== "UNKNOWN" && (
+                      <span className="rounded-full bg-muted px-2.5 py-1 text-[10.5px] font-medium text-neutral-600 dark:text-neutral-300">
+                        {lead.aiLanguage === "URDU" ? "Speaks Urdu" : "Speaks English"}
+                      </span>
+                    )}
+                    {lead.aiSummary && (
+                      <span
+                        className="min-w-0 basis-48 flex-1 truncate italic text-[11.5px] text-neutral-500 dark:text-neutral-400"
+                        title={lead.aiSummary}
+                      >
+                        {lead.aiSummary}
+                      </span>
+                    )}
+                    <button
+                      onClick={() => void rerunTriage(lead)}
+                      disabled={triageBusyId === lead.id}
+                      title="Re-run the AI triage for this lead"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-card px-2.5 py-1 text-[10.5px] font-semibold text-neutral-500 ring-1 ring-border transition-all hover:text-primary disabled:opacity-50 dark:text-neutral-400"
+                    >
+                      {triageBusyId === lead.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      {lead.aiAnalyzedAt ? "Re-check" : "AI triage"}
+                    </button>
                   </div>
 
                   {/* Row 3: message */}

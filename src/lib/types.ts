@@ -146,6 +146,15 @@ export interface Lead {
   followUpAt?: string | null;
   /** Last time the team actually reached this lead (ISO). */
   lastContactedAt?: string | null;
+  /** Phase 3 — AI triage (auto on intake, re-runnable from the panel). */
+  aiSummary?: string | null;
+  /** HOT | WARM | COLD */
+  aiPriority?: string | null;
+  /** BUY | SELL | RENT | COMMERCIAL_RENT | INVEST | OTHER */
+  aiIntent?: string | null;
+  /** URDU | ENGLISH | UNKNOWN — AI guess of the customer's language. */
+  aiLanguage?: string | null;
+  aiAnalyzedAt?: string | null;
   /** CRM activity timeline (latest last) — status changes, notes, WhatsApp, visits. */
   activities?: LeadActivity[];
   createdAt: string;
@@ -196,3 +205,93 @@ export interface PlatformStats {
 export const LEAD_STATUSES = ["NEW", "CONTACTED", "SITE_VISIT", "NEGOTIATION", "WON", "LOST"] as const;
 
 export const LISTING_STATES = ["AVAILABLE", "RESERVED", "SOLD", "RENTED"] as const;
+
+/* ---------------- Phase 2 — B2B finder (floor leasing) ---------------- */
+
+/** One company found by the B2B finder (stored in B2BProspect). */
+export interface B2BProspect {
+  id: string;
+  companyName: string;
+  industry: string;
+  website: string;
+  email: string;
+  phone: string;
+  address: string;
+  size: string;
+  city: string;
+  sourceUrl: string;
+  sourceQuery: string;
+  status: string;
+  pitchDraft: string | null;
+  pitchAt: string | null;
+  notes: string | null;
+  activities: ProspectActivity[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProspectActivity {
+  at: string;
+  type: "found" | "pitch" | "email" | "status" | "note" | string;
+  detail: string;
+}
+
+export const B2B_STATUSES = [
+  "NEW",
+  "EMAILED",
+  "REPLIED",
+  "INTERESTED",
+  "MEETING",
+  "NOT_INTERESTED",
+  "CLOSED",
+] as const;
+
+/** Result of one "Find companies" run (POST /api/admin/b2b/find). */
+export interface B2BFindResult {
+  found: number;
+  added: number;
+  duplicates: number;
+  prospects: { id: string; companyName: string; status: string }[];
+  query: string[];
+}
+
+/** Daily CRM report (Phase 3) — GET /api/admin/reports/daily. */
+export interface DailyReportData {
+  report: {
+    date: string;
+    dateLabel: string;
+    stats: {
+      newLeads: number;
+      hotOpen: number;
+      followUpsToday: number;
+      followUpsOverdue: number;
+      visitsToday: number;
+      b2b: {
+        total: number;
+        newToday: number;
+        emailed: number;
+        replied: number;
+        interested: number;
+        meeting: number;
+      };
+    };
+    newLeadRows: Array<{
+      name: string;
+      priority: string | null;
+      intent: string | null;
+      area: string | null;
+      budget: number | null;
+      message: string;
+      status: string;
+    }>;
+    advice: string;
+    briefing: string;
+  };
+  last: {
+    date: string;
+    dateLabel: string;
+    briefing: string;
+    pushStatus: string;
+    pushedAt: string;
+  } | null;
+}

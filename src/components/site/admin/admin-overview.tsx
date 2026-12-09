@@ -7,11 +7,16 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import {
   Building2,
   CheckCircle2,
+  ClipboardCopy,
+  Loader2,
   Mail,
   MessageCircle,
+  Send,
+  Sunrise,
   Trophy,
   UserPlus,
   AlertCircle,
@@ -23,6 +28,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import type { DailyReportData } from "@/lib/types";
 import {
   AdminApi,
   AdminCard,
@@ -203,6 +209,9 @@ export function AdminOverview({
           delay={0.2}
         />
       </div>
+
+      {/* Daily AI report (Phase 3) */}
+      <DailyReportCard api={api} />
 
       {/* 14-day traffic + lead trend */}
       <motion.section {...fadeUp} transition={{ ...fadeUp.transition, delay: 0.06 }}>
@@ -485,6 +494,174 @@ export function AdminOverview({
 
 function EmptyLine({ text }: { text: string }) {
   return <p className="mt-4 rounded-xl bg-neutral-50/70 px-4 py-6 text-center text-[12.5px] text-neutral-400 dark:bg-muted/70 dark:text-neutral-500">{text}</p>;
+}
+
+/**
+ * Phase 3 — daily CRM report for the owner: real numbers + AI focus lines.
+ * The cron pushes it to WhatsApp automatically every morning when a webhook
+ * bridge is configured (Settings); here the owner can copy or resend anytime.
+ */
+function DailyReportCard({ api }: { api: AdminApi }) {
+  const [data, setData] = useState<DailyReportData | null>(null);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api<DailyReportData>("/api/admin/reports/daily")
+      .then((d) => {
+        if (alive) setData(d);
+      })
+      .catch(() => {
+        /* the report is optional chrome — never block the overview */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+
+  if (!data) return null;
+  const { report, last } = data;
+  const sentToday = Boolean(last && last.date === report.date && last.pushStatus === "SENT");
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(report.briefing);
+      toast.success("Report copied — paste it in WhatsApp or anywhere.");
+    } catch {
+      toast.error("Copy failed — please select the text manually.");
+    }
+  };
+
+  const send = async () => {
+    setSending(true);
+    try {
+      const res = await api<{ ok: boolean; status: string; hint?: string }>(
+        "/api/admin/reports/daily",
+        { method: "POST" }
+      );
+      if (res.status === "SENT") {
+        toast.success("Report sent to your WhatsApp.");
+        setData((d) =>
+          d
+            ? {
+                ...d,
+                last: {
+                  date: d.report.date,
+                  dateLabel: d.report.dateLabel,
+                  briefing: d.report.briefing,
+                  pushStatus: "SENT",
+                  pushedAt: new Date().toISOString(),
+                },
+              }
+            : d
+        );
+      } else if (res.status === "SKIPPED") {
+        toast.info(res.hint ?? "No webhook configured — copy the report instead.", {
+          duration: 6000,
+        });
+      } else {
+        toast.error("The webhook bridge did not accept the report.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send the report.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const chips: { label: string; value: number; warn?: boolean }[] = [
+    { label: "New leads today", value: report.stats.newLeads },
+    { label: "Hot leads open", value: report.stats.hotOpen },
+    {
+      label: `Follow-ups due${report.stats.followUpsOverdue ? ` (+${report.stats.followUpsOverdue} overdue)` : ""}`,
+      value: report.stats.followUpsToday,
+      warn: report.stats.followUpsOverdue > 0,
+    },
+    { label: "Visits today", value: report.stats.visitsToday },
+    { label: "B2B companies", value: report.stats.b2b.total },
+    { label: "B2B emailed", value: report.stats.b2b.emailed },
+  ];
+
+  return (
+    <motion.section {...fadeUp}>
+      <AdminCard>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="flex items-center gap-2 text-[15px] font-semibold text-neutral-900 dark:text-neutral-100">
+              <Sunrise className="h-4 w-4 text-primary" />
+              Daily report
+            </h3>
+            <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+              {report.dateLabel} · Pakistan time
+              {sentToday && last
+                ? ` · sent to your WhatsApp at ${new Date(last.pushedAt).toLocaleTimeString("en-GB", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
+                : ""}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void copy()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-[12.5px] font-semibold text-neutral-600 transition-colors hover:bg-accent dark:text-neutral-300"
+            >
+              <ClipboardCopy className="h-3.5 w-3.5" /> Copy
+            </button>
+            <button
+              onClick={() => void send()}
+              disabled={sending}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[linear-gradient(180deg,#DCB94F_0%,#C9A227_100%)] px-3.5 text-[12.5px] font-semibold text-white shadow-[0_4px_14px_rgba(201,162,39,0.35)] transition-all hover:brightness-[1.06] disabled:opacity-60"
+            >
+              {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              Send to my WhatsApp
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          {chips.map((c) => (
+            <div
+              key={c.label}
+              className={cn(
+                "rounded-2xl px-3.5 py-2.5",
+                c.value > 0
+                  ? c.warn
+                    ? "bg-[#E5484D]/[0.08] ring-1 ring-[#E5484D]/25"
+                    : "bg-accent ring-1 ring-primary/20"
+                  : "bg-muted"
+              )}
+            >
+              <p className="text-lg font-bold tabular-nums text-neutral-900 dark:text-neutral-100">{c.value}</p>
+              <p className="text-[10.5px] font-medium leading-tight text-neutral-500 dark:text-neutral-400">{c.label}</p>
+            </div>
+          ))}
+        </div>
+
+        {report.advice && (
+          <div className="mt-4 rounded-2xl bg-[linear-gradient(135deg,rgba(20,160,143,0.10),rgba(15,118,110,0.05))] px-4 py-3 ring-1 ring-primary/20">
+            <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-accent-foreground">
+              AI focus today
+            </p>
+            <div className="mt-1.5 space-y-0.5 text-[12.5px] leading-relaxed text-neutral-700 dark:text-neutral-300">
+              {report.advice.split("\n").filter(Boolean).slice(0, 4).map((line, i) => (
+                <p key={i}>{line}</p>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <details className="mt-3">
+          <summary className="cursor-pointer text-[12px] font-semibold text-neutral-500 underline-offset-2 hover:underline dark:text-neutral-400">
+            Show the full WhatsApp text
+          </summary>
+          <pre className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-border bg-neutral-50/70 p-4 font-mono text-[11.5px] leading-relaxed text-neutral-700 dark:bg-muted/60 dark:text-neutral-300">
+            {report.briefing}
+          </pre>
+        </details>
+      </AdminCard>
+    </motion.section>
+  );
 }
 
 /** Single-series SVG chart: emerald leads (area + line), 14 days. */

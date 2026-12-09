@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import Image from "next/image";
 import {
   Boxes,
+  Briefcase,
   CalendarClock,
   ContactRound,
   ExternalLink,
@@ -29,10 +30,11 @@ import { AdminOverview } from "./admin/admin-overview";
 import { AdminInventory } from "./admin/admin-inventory";
 import { AdminLeads } from "./admin/admin-leads";
 import { AdminVisits } from "./admin/admin-visits";
+import { AdminB2B } from "./admin/admin-b2b";
 import { AdminCategories } from "./admin/admin-categories";
 import { AdminSettings } from "./admin/admin-settings";
 
-type TabKey = "overview" | "inventory" | "leads" | "visits" | "categories" | "settings";
+type TabKey = "overview" | "inventory" | "leads" | "visits" | "b2b" | "categories" | "settings";
 
 type Session =
   | { status: "checking" }
@@ -44,6 +46,7 @@ const TABS: { value: TabKey; label: string; icon: React.ComponentType<{ classNam
   { value: "inventory", label: "Inventory", icon: Boxes },
   { value: "leads", label: "Leads", icon: ContactRound },
   { value: "visits", label: "Visits", icon: CalendarClock },
+  { value: "b2b", label: "B2B Finder", icon: Briefcase },
   { value: "categories", label: "Categories", icon: ShieldCheck },
   { value: "settings", label: "Settings", icon: Settings2 },
 ];
@@ -237,6 +240,7 @@ export function AdminView() {
                 {tab === "inventory" && <AdminInventory api={api} />}
                 {tab === "leads" && <AdminLeads api={api} />}
                 {tab === "visits" && <AdminVisits api={api} />}
+                {tab === "b2b" && <AdminB2B api={api} />}
                 {tab === "categories" && <AdminCategories api={api} />}
                 {tab === "settings" && <AdminSettings api={api} />}
               </motion.div>

@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { db } from "@/lib/db";
 import { dispatchLeadWebhook, buildLeadMessage } from "@/lib/whatsapp";
 import { waLink } from "@/lib/business";
+import { triageLead } from "@/lib/lead-triage";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,18 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       console.error("webhook dispatch failed", err);
     }
+
+    // Phase 3 — AI triage (priority / intent / language / summary + the 2-day
+    // follow-up reminder). Runs AFTER the response is sent (serverless-safe
+    // via next/server `after`); any failure is logged, never shown to the
+    // visitor — the lead is already safely in the CRM.
+    after(async () => {
+      try {
+        await triageLead(lead.id);
+      } catch (err) {
+        console.error("lead triage failed", err);
+      }
+    });
 
     const waMessage = buildLeadMessage({
       name: lead.name,
