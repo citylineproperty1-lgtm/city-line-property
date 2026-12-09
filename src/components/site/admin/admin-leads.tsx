@@ -13,6 +13,7 @@ import {
   Building2,
   CalendarClock,
   CircleDollarSign,
+  Copy,
   Download,
   Inbox,
   Loader2,
@@ -21,8 +22,10 @@ import {
   NotebookPen,
   Phone,
   Quote,
+  RefreshCw,
   Search,
   Send,
+  Sparkles,
   Trash2,
   BellPlus,
   CheckCheck,
@@ -132,6 +135,11 @@ export function AdminLeads({ api }: { api: AdminApi }) {
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /* AI follow-up drafts (per lead): matches shown as chips, text editable in
+   * aiTexts before the owner sends it from their own WhatsApp. */
+  const [aiBusyId, setAiBusyId] = useState<string | null>(null);
+  const [aiDrafts, setAiDrafts] = useState<Record<string, { matches: string[] } | null>>({});
+  const [aiTexts, setAiTexts] = useState<Record<string, string>>({});
 
   const key = `leads-${reload}`;
 
@@ -297,6 +305,46 @@ export function AdminLeads({ api }: { api: AdminApi }) {
     const digits = toInternationalPhone(lead.phone);
     const text = `Assalam-o-Alaikum ${lead.name}, thank you for contacting City Line Property regarding your recent inquiry. How may we assist you further?`;
     window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+  };
+
+  /* ---- AI WhatsApp follow-up (copilot: AI writes, owner sends) ---- */
+
+  const genAiMessage = async (lead: Lead) => {
+    setAiBusyId(lead.id);
+    try {
+      const d = await api<{ message: string; matches: Array<{ reference: string; url: string }> }>(
+        `/api/admin/leads/${lead.id}/ai-message`,
+        { method: "POST" }
+      );
+      setAiDrafts((prev) => ({
+        ...prev,
+        [lead.id]: { matches: d.matches.map((m) => m.reference) },
+      }));
+      setAiTexts((prev) => ({ ...prev, [lead.id]: d.message }));
+      toast.success("AI message ready — review, edit if needed, then send");
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setAiBusyId(null);
+    }
+  };
+
+  const sendAiMessage = (lead: Lead) => {
+    const text = (aiTexts[lead.id] ?? "").trim();
+    if (!text) return;
+    const digits = toInternationalPhone(lead.phone);
+    window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+  };
+
+  const copyAiMessage = async (lead: Lead) => {
+    const text = (aiTexts[lead.id] ?? "").trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Message copied");
+    } catch {
+      toast.error("Copy failed — please select the text manually");
+    }
   };
 
   /** Set/clear the follow-up reminder (and optionally stamp lastContactedAt). */
@@ -489,6 +537,7 @@ export function AdminLeads({ api }: { api: AdminApi }) {
             const notesDraft = notesDrafts[lead.id];
             const notesValue = notesDraft ?? lead.notes ?? "";
             const notesDirty = notesDraft !== undefined && notesDraft !== (lead.notes ?? "");
+            const aiDraft = aiDrafts[lead.id];
             return (
               <motion.article
                 key={lead.id}
@@ -702,11 +751,24 @@ export function AdminLeads({ api }: { api: AdminApi }) {
                       </Select>
                       <Button
                         size="sm"
+                        onClick={() => void genAiMessage(lead)}
+                        disabled={aiBusyId === lead.id || busyId === lead.id}
+                        className={`h-8 rounded-full px-3.5 text-[12px] font-semibold text-white ${BRAND_BTN}`}
+                      >
+                        {aiBusyId === lead.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        AI message
+                      </Button>
+                      <Button
+                        size="sm"
                         onClick={() => openChat(lead)}
                         variant="outline"
                         className="h-8 rounded-full border-border px-3.5 text-[12px] font-semibold text-[#1E8E3E] hover:bg-[#34C759]/10 dark:text-[#4ADE80]"
                       >
-                        <Phone className="h-3.5 w-3.5" /> Open customer chat
+                        <Phone className="h-3.5 w-3.5" /> Open chat
                       </Button>
                       <time
                         className="flex items-center gap-1 text-[11px] text-neutral-400 dark:text-neutral-500"
@@ -718,6 +780,74 @@ export function AdminLeads({ api }: { api: AdminApi }) {
                       </time>
                     </div>
                   </div>
+
+                  {/* Row 4.5: AI WhatsApp draft (Urdu + English, editable) */}
+                  {aiDraft && (
+                    <div className="mt-3 rounded-2xl border border-primary/30 bg-accent/40 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300">
+                          <Sparkles className="h-3.5 w-3.5 text-primary" />
+                          AI follow-up — Urdu + English (customer picks the language)
+                        </span>
+                        <button
+                          onClick={() => void genAiMessage(lead)}
+                          disabled={aiBusyId === lead.id}
+                          className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-1 text-[10.5px] font-semibold text-neutral-500 ring-1 ring-border transition-all hover:text-primary disabled:opacity-50 dark:text-neutral-400"
+                        >
+                          {aiBusyId === lead.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          Regenerate
+                        </button>
+                      </div>
+                      <Textarea
+                        rows={7}
+                        dir="auto"
+                        value={aiTexts[lead.id] ?? ""}
+                        onChange={(e) =>
+                          setAiTexts((prev) => ({ ...prev, [lead.id]: e.target.value }))
+                        }
+                        aria-label={`AI WhatsApp draft for ${lead.name}`}
+                        className="mt-2 resize-y rounded-xl border-border bg-card text-[13px] leading-relaxed focus-visible:ring-ring/35"
+                      />
+                      {aiDraft.matches.length > 0 && (
+                        <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px] text-neutral-400 dark:text-neutral-500">
+                          Real inventory used:
+                          {aiDraft.matches.map((r) => (
+                            <span
+                              key={r}
+                              className="rounded-full bg-card px-2 py-0.5 font-semibold text-accent-foreground ring-1 ring-primary/25"
+                            >
+                              {r}
+                            </span>
+                          ))}
+                        </p>
+                      )}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => sendAiMessage(lead)}
+                          className="h-8 rounded-full bg-[#34C759] px-4 text-[12px] font-semibold text-white hover:bg-[#2FB350]"
+                        >
+                          <Send className="h-3.5 w-3.5" /> Open WhatsApp — send from 0309 4499940
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void copyAiMessage(lead)}
+                          className="h-8 rounded-full border-border px-3 text-[12px] font-semibold text-neutral-600 hover:bg-accent dark:text-neutral-300"
+                        >
+                          <Copy className="h-3.5 w-3.5" /> Copy
+                        </Button>
+                      </div>
+                      <p className="mt-1.5 text-[10.5px] text-neutral-400 dark:text-neutral-500">
+                        WhatsApp opens with this text pre-filled for {lead.phone} — press send in
+                        WhatsApp. Goes out from your own number, no bots, no ban risk.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Row 5: notes */}
                   <div className="mt-3">

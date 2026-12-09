@@ -2842,3 +2842,20 @@ Work Log:
 
 Stage Summary:
 - The owner can now attach a REAL 360° tour to any ad: capture 360° photos (Google Street View app, free, or a 360 camera) → Admin → edit listing → "3D Tour (360°)" → upload per scene (name each: exterior / plot / living…) → Save. Buyer opens the ad → real tour of THAT house inside the page. Restored upload route also un-breaks admin photo + settings uploads on live.
+
+---
+Task ID: 135
+Agent: main
+Task: owner wants an Explee-style AI sales agent for City Line — WhatsApp-first follow-up agent (Phase 1 copilot)
+
+Work Log:
+- Scoped with the owner: cold WhatsApp to strangers = ban risk (told him), so Phase 1 = AI copilot on OUR OWN leads (they inquired first — safe); sends go out from his own number 0309 4499940 via wa.me click-to-chat (no WhatsApp Business API needed, no unofficial bridge, zero ban risk). Owner approved: bilingual replies (Urdu + English) and the opener ASKS the customer which language they prefer (his spec).
+- NEW src/lib/ai-followup.ts: (a) matchListingsForLead() — real inventory matcher: viewed property first, then category+area+budget(×1.15 slack) → category+budget → area → featured fallback, all published+AVAILABLE, max 3, compact descriptors (CLP code · compactPKR · district · beds · sqft); (b) generateFollowUpMessage() — ZAI LLM (ensureZaiConfig + ZAI_MODEL||glm-4.5-flash) with a strict system prompt: Urdu script version + "----" + English version, max 2 REAL options (never invent prices/properties), language question, 360° 3D tour mention, site-visit invite, ≤180 words total, no markdown/emoji. Post-process strips fences/labels, forces the ---- separator onto its own line.
+- NEW POST /api/admin/leads/[id]/ai-message (guardAdmin, nodejs, force-dynamic) → { message, matches }.
+- CRM UI (admin-leads.tsx): brand "AI message" button (Sparkles) per lead card next to Open chat → draft panel: editable dir="auto" textarea (Urdu RTL renders correctly), "Regenerate", [Open WhatsApp — send from 0309 4499940] wa.me deep link with the (edited) text prefilled, [Copy], "Real inventory used: CLP-xxx" chips so the owner can see the AI used actual listings. Status-aware prompt: NEW = warm opener; contacted before = follow-up nudge with days-since; WON/LOST variants.
+- Verified without admin auth: temp script ran the real pipeline → matcher returned CLP-107/109/117 for a 1.5 Cr house lead, LLM output now proper Urdu script (first version was Roman English — fixed prompt with explicit اردو رسم الخط requirement + example), separator normalised, language question present, prices honest. Lint clean; unauth probe 401; GET / compiles full SPA incl. CRM changes (200, 0 dev errors).
+- Live: ae0a14d→ new commit; verified health sha + home 200.
+- Future: Phase 2 B2B email finder for commercial floors (IT companies); Phase 3 full-auto send via official WhatsApp Business API (owner must create Meta Business account) — generateFollowUpMessage() is ready to feed an auto-sender.
+
+Stage Summary:
+- City Line now has an AI sales copilot: every lead in the CRM gets a personalized bilingual WhatsApp follow-up (with real matching inventory + 3D tour hook) in one tap. Owner sends from his own number — safe, no API, no ban risk. Phase 2/3 hooks documented.
