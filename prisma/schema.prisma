@@ -205,6 +205,8 @@ model B2BProspect {
   // AI-generated B2B pitch email (English) — editable in the panel
   pitchDraft  String?
   pitchAt     DateTime?
+  // Last time an intro email was actually sent through SMTP (daily-cap counter)
+  lastEmailedAt DateTime?
   notes       String?
   // Append-only activity log, same shape as Lead.activities
   activities  String    @default("[]")

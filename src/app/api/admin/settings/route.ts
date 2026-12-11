@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { guardAdmin } from "@/lib/auth";
 import { setSetting, getSetting } from "@/lib/whatsapp";
+import { getEmailSettings, publicEmailSettings } from "@/lib/email";
 import { AREA_GUIDES } from "@/lib/areas";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 /** Society block map image per area, stored as a Setting (path or data URL). */
 const AREA_MAP_KEYS = AREA_GUIDES.map((g) => `area_map_${g.slug}`);
 
+/** Non-secret panel settings (readable by GET, writable by PUT). */
 const ALLOWED = [
   "webhook_url",
   "whatsapp_number",
@@ -16,17 +18,25 @@ const ALLOWED = [
   "office_address",
   "business_email",
   "office_hours",
+  // Email automation (Phase 2) — smtp_pass is write-only, handled separately
+  "smtp_host",
+  "smtp_port",
+  "smtp_user",
+  "smtp_from_name",
+  "b2b_daily_cap",
+  "b2b_auto_enabled",
   ...AREA_MAP_KEYS,
 ];
 
-/** Panel settings (webhook URL, WhatsApp numbers, office info). */
+/** Panel settings (webhook URL, WhatsApp numbers, office info, SMTP). */
 export async function GET() {
   const denied = await guardAdmin();
   if (denied) return denied;
   try {
     const rows = await db.setting.findMany({ where: { key: { in: ALLOWED } } });
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-    return NextResponse.json({ settings: map });
+    const smtp = publicEmailSettings(await getEmailSettings());
+    return NextResponse.json({ settings: map, smtp });
   } catch (e) {
     console.error("GET /api/admin/settings", e);
     return NextResponse.json({ error: "Failed to load settings" }, { status: 500 });
@@ -43,6 +53,12 @@ export async function PUT(req: NextRequest) {
       if (body[key] !== undefined) {
         updates.push([key, body[key].toString()]);
       }
+    }
+    // smtp_pass is write-only: store only when a NEW non-empty password is
+    // pasted. An empty value means "keep the saved one" (so the owner can
+    // save other email fields without re-entering the app password).
+    if (typeof body.smtp_pass === "string" && body.smtp_pass.trim() !== "") {
+      updates.push(["smtp_pass", body.smtp_pass.trim()]);
     }
     for (const [key, value] of updates) {
       await setSetting(key, value);

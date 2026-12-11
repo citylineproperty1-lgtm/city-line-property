@@ -3,8 +3,9 @@
 /**
  * B2B Finder tab (Phase 2) — find Lahore companies that could lease
  * commercial floors, keep the pipeline, and pitch them with AI-written
- * emails. Sending stays manual: the owner opens mailto: / copies the draft,
- * so no cold-messaging automation is ever run without a human press.
+ * emails. Sending runs through the owner's own Gmail (Settings → Email
+ * automation): one click per company, a batch button, or the daily 10AM
+ * auto-send (opt-in switch). No draft leaves without a real send record.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -124,6 +125,7 @@ export function AdminB2B({ api }: { api: AdminApi }) {
   const [prospects, setProspects] = useState<B2BProspect[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
 
   // finder
   const [topic, setTopic] = useState<"it" | "sales" | "office">("it");
@@ -138,11 +140,27 @@ export function AdminB2B({ api }: { api: AdminApi }) {
   // per-card UI state
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [pitchBusy, setPitchBusy] = useState<Record<string, boolean>>({});
+  const [sendBusy, setSendBusy] = useState<Record<string, boolean>>({});
+  const [batchBusy, setBatchBusy] = useState(false);
   const [draftEdit, setDraftEdit] = useState<Record<string, string>>({});
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<B2BProspect | null>(null);
 
   const qd = useDebounced(q);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ smtp?: { configured?: boolean } }>("/api/admin/settings")
+      .then((d) => {
+        if (alive) setSmtpConfigured(Boolean(d.smtp?.configured));
+      })
+      .catch(() => {
+        if (alive) setSmtpConfigured(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api]);
 
   useEffect(() => {
     let alive = true;
@@ -275,6 +293,52 @@ export function AdminB2B({ api }: { api: AdminApi }) {
     }
   };
 
+  const send = async (ids: string[], limit?: number) => {
+    if (smtpConfigured === false) {
+      toast.info("First connect your Gmail — Settings → Email automation (App Password).", { duration: 6000 });
+      return;
+    }
+    const batch = ids.length > 1;
+    if (batch) setBatchBusy(true);
+    else setSendBusy((s) => ({ ...s, [ids[0]]: true }));
+    try {
+      const d = await api<{
+        sent: number;
+        failed: number;
+        skipped: number;
+        capRemaining: number;
+        note?: string;
+        results: Array<{ companyName: string; ok: boolean; error?: string }>;
+      }>("/api/admin/b2b/send", {
+        method: "POST",
+        body: JSON.stringify(ids.length > 1 ? { limit } : { ids }),
+      });
+      if (d.note) {
+        toast.info(d.note, { duration: 6000 });
+      } else if (d.sent > 0 && d.failed === 0) {
+        toast.success(
+          d.sent === 1
+            ? `Email sent to ${d.results[0]?.companyName ?? "company"}.`
+            : `${d.sent} pitch emails sent (${d.capRemaining} left today).`
+        );
+      } else if (d.sent === 0 && d.failed === 0) {
+        toast.info("Nothing to send — no NEW companies with an email address.");
+      } else {
+        const bad = d.results.find((r) => !r.ok);
+        toast.error(
+          `${d.sent} sent, ${d.failed} failed${d.failed ? ` — ${bad?.error ?? "SMTP error"}` : ""}`,
+          { duration: 7000 }
+        );
+      }
+      load();
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setBatchBusy(false);
+      setSendBusy({});
+    }
+  };
+
   const loading = prospects === null;
 
   return (
@@ -301,25 +365,44 @@ export function AdminB2B({ api }: { api: AdminApi }) {
               </h2>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
                 The AI searches the web for Lahore companies (IT, software, BPO, sales firms),
-                filters out job boards and directories, and builds your pipeline. You review,
-                the AI writes the pitch email, you send it yourself — safe and personal.
+                filters out job boards and directories, and builds your pipeline. Review them,
+                then send the AI-written pitch from your Gmail — one click, a batch, or daily
+                auto-send at 10:00 AM (Settings → Email automation).
               </p>
             </div>
-            <Button
-              onClick={() => void runFind()}
-              disabled={finding}
-              className={cn("h-10 rounded-full px-5 text-[13px] font-semibold", BRAND_BTN)}
-            >
-              {finding ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Searching the web…
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" /> Find companies
-                </>
-              )}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={() => void send([], 5)}
+                disabled={batchBusy || smtpConfigured === false}
+                variant="outline"
+                className="h-10 rounded-full border-border bg-card px-5 text-[13px] font-semibold"
+              >
+                {batchBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Sending…
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-4 w-4" /> Send next batch
+                  </>
+                )}
+              </Button>
+              <Button
+                onClick={() => void runFind()}
+                disabled={finding}
+                className={cn("h-10 rounded-full px-5 text-[13px] font-semibold", BRAND_BTN)}
+              >
+                {finding ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Searching the web…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" /> Find companies
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -408,6 +491,12 @@ export function AdminB2B({ api }: { api: AdminApi }) {
         </AdminCard>
       ) : (
         <div className={`max-h-[72rem] space-y-3 overflow-y-auto pr-1 ${SCROLLBAR_CLS}`}>
+          {smtpConfigured === false && (
+            <p className="rounded-2xl border border-[#C9A227]/30 bg-[#C9A227]/10 px-4 py-3 text-[12.5px] font-medium text-[#8A7119] dark:text-[#E3C34A]">
+              Email sending is not connected yet — add your Gmail App Password in{" "}
+              <b>Settings → Email automation</b> to enable one-click and daily auto-send.
+            </p>
+          )}
           {prospects.map((p, i) => (
             <motion.article
               key={p.id}
@@ -450,6 +539,11 @@ export function AdminB2B({ api }: { api: AdminApi }) {
                       <span className="text-neutral-400 dark:text-neutral-500">
                         found {timeAgo(p.createdAt)}
                       </span>
+                      {p.lastEmailedAt && (
+                        <span className="flex items-center gap-1 font-medium text-[#8A7119] dark:text-[#E3C34A]">
+                          <Mail className="h-3 w-3" /> sent {timeAgo(p.lastEmailedAt)}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -543,6 +637,25 @@ export function AdminB2B({ api }: { api: AdminApi }) {
                       </>
                     )}
                   </Button>
+                  {p.email && (
+                    <Button
+                      size="sm"
+                      onClick={() => void send([p.id])}
+                      disabled={sendBusy[p.id] || smtpConfigured === false}
+                      className={cn("h-8 rounded-full px-3.5 text-[12px] font-semibold", BRAND_BTN)}
+                    >
+                      {sendBusy[p.id] ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Sending…
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5" />
+                          {p.pitchDraft ? "Send email" : "Write + send"}
+                        </>
+                      )}
+                    </Button>
+                  )}
                   {p.pitchDraft && (
                     <>
                       <Button
@@ -570,7 +683,7 @@ export function AdminB2B({ api }: { api: AdminApi }) {
                           href={mailto(p.email, p.pitchDraft)}
                           className="inline-flex h-8 items-center gap-1.5 rounded-full border border-primary/35 bg-card px-3 text-[12px] font-semibold text-accent-foreground transition-colors hover:bg-accent"
                         >
-                          <Send className="h-3.5 w-3.5" /> Open in email
+                          <ExternalLink className="h-3.5 w-3.5" /> Open in email
                         </a>
                       )}
                     </>

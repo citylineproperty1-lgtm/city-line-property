@@ -224,6 +224,8 @@ export interface B2BProspect {
   status: string;
   pitchDraft: string | null;
   pitchAt: string | null;
+  /** Last SMTP send of the intro email (ISO) — daily-cap counter. */
+  lastEmailedAt: string | null;
   notes: string | null;
   activities: ProspectActivity[];
   createdAt: string;

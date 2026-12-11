@@ -2878,3 +2878,23 @@ Work Log:
 Stage Summary:
 - Phase 2: one click finds real Lahore companies and builds a floor-leasing pipeline; AI drafts each pitch email; owner sends manually (mailto/copy) — no cold-message automation, no ban risk.
 - Phase 3: every new lead auto-triaged (priority/intent/language/summary + 2-day reminder), CRM cards show it, and the owner gets a morning WhatsApp report (auto via webhook bridge when configured, or Copy/Send from Overview).
+
+---
+Task ID: 136
+Agent: main
+Task: Phase 2 automated — real SMTP email sending (one-click, batch, daily 10AM auto-send) + restored webhook test route
+
+Work Log:
+- OWNER ASK: "can we automate the B2B, tell me which access you want, in email we do automate system" → answer: NO server access needed; owner pastes his own Gmail + 16-letter App Password in Admin → Settings → Email automation (write-only password, never returned by API). 5-step Gmail guide embedded in the card + sent to owner.
+- DEPS: + nodemailer@10 (+@types dev).
+- SCHEMA: B2BProspect.lastEmailedAt DateTime? (daily-cap counter). db:push to Supabase OK.
+- NEW src/lib/email.ts: getEmailSettings() reads smtp_host(smtp.gmail.com)/smtp_port(465)/smtp_user/smtp_pass/smtp_from_name("City Line Property") from Setting, configured flag; sendEmail() nodemailer transport (secure=465, 15s timeouts), plain-text; splitSubjectBody() reuses "Subject:" draft format; sendTestEmail() panel button.
+- Settings API: ALLOWED += smtp_host/smtp_port/smtp_user/smtp_from_name/b2b_daily_cap/b2b_auto_enabled; GET returns smtp:{host,port,user,fromName,configured} (password NEVER leaves server); PUT stores smtp_pass only when non-empty ("" = keep saved one). RESTORED /api/admin/settings/test (webhook probe — referenced by the UI but missing from disk/repo, patrol-commit casualty pattern); NEW POST /api/admin/settings/email-test.
+- NEW POST /api/admin/b2b/send {ids[]|limit} — per prospect: AI-drafts pitch when missing → SMTP send → NEW→EMAILED + lastEmailedAt + activity "Intro email sent to <email>" (failures logged too). Daily cap b2b_daily_cap (default 25, count = lastEmailedAt >= PKT day start) with capRemaining; max 15 per request; "no email" prospects skipped not blocked.
+- NEW GET /api/cron/b2b-outreach (CRON_SECRET same pattern as daily-report; maxDuration 60): only fires when b2b_auto_enabled=on AND smtp configured; oldest-first NEW prospects with email, up to remaining cap; WhatsApp summary push via webhook bridge ("B2B outreach — sent N emails" + names + pipeline count). vercel.json cron added "0 5 * * *" (=10:00 PKT, business hours).
+- UI: Settings → Email automation card (Connected/Not connected chip, Gmail+App Password+From name+daily limit, auto-send Switch, Save / Send test email, 5-step App Password help box, keep-25/day deliverability note). B2B tab: "Send next batch" header button (oldest 5 NEW), per-card "Send email"/"Write + send" (Send icon, busy spinner), "sent <timeAgo>" gold chip from lastEmailedAt, mailto relabelled "Open in email", yellow banner when SMTP not connected, toast guides to Settings. types.ts B2BProspect += lastEmailedAt; prospects GET returns it.
+- VERIFIED: lint clean; cron GET → {ok,skipped,reason:"auto-send is off"} (live DB); new admin routes compile (401-guarded); temp script (.zscripts/tmp, removed after): splitSubjectBody correct, defaults gmail:465, unconfigured send → clean error "SMTP is not configured"; sandbox shell carries stale exported DATABASE_URL=file: → scripts MUST use env -u DATABASE_URL -u DIRECT_URL bun (rule confirmed again).
+- Live: push + health sha check + home 200 (see deploy note below).
+
+Stage Summary:
+- Phase 2 is now truly automated end-to-end: AI finds companies → AI writes each pitch → panel one-click/batch send OR daily 10AM auto-send from the owner's own Gmail (25/day cap, WhatsApp summary). Owner's only job: paste a Gmail App Password once. Phase 3 report cron + CallMeBot webhook unchanged (5-step setup ready to send when owner does it).

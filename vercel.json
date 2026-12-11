@@ -5,6 +5,10 @@
     {
       "path": "/api/cron/daily-report",
       "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/b2b-outreach",
+      "schedule": "0 5 * * *"
     }
   ]
 }

@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * Settings tab — WhatsApp webhook (auto-push leads), contact info,
- * change password. Data: GET/PUT /api/admin/settings, POST
- * /api/admin/settings/test, POST /api/admin/password.
+ * Settings tab — WhatsApp webhook (auto-push leads), email automation (B2B
+ * SMTP sender), contact info, change password. Data: GET/PUT
+ * /api/admin/settings, POST /api/admin/settings/webhook-test, POST
+ * /api/admin/settings/email-test, POST /api/admin/password.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -21,6 +22,7 @@ import {
   Info,
   KeyRound,
   Loader2,
+  MailPlus,
   Map,
   Save,
   Send,
@@ -30,6 +32,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AREA_GUIDES } from "@/lib/areas";
@@ -50,6 +53,12 @@ interface Settings {
   office_address: string;
   business_email: string;
   office_hours: string;
+  smtp_host: string;
+  smtp_port: string;
+  smtp_user: string;
+  smtp_from_name: string;
+  b2b_daily_cap: string;
+  b2b_auto_enabled: string;
 }
 
 const EMPTY_SETTINGS: Settings = {
@@ -59,24 +68,35 @@ const EMPTY_SETTINGS: Settings = {
   office_address: "",
   business_email: "",
   office_hours: "",
+  smtp_host: "",
+  smtp_port: "",
+  smtp_user: "",
+  smtp_from_name: "",
+  b2b_daily_cap: "",
+  b2b_auto_enabled: "",
 };
 
 export function AdminSettings({ api }: { api: AdminApi }) {
-  const [state, setState] = useState<{ key: string; settings: Settings } | null>(null);
+  const [state, setState] = useState<{ key: string; settings: Settings; smtpConfigured: boolean } | null>(null);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const key = `settings-${reload}`;
 
   useEffect(() => {
     let alive = true;
-    api<{ settings: Partial<Settings> }>("/api/admin/settings")
+    api<{ settings: Partial<Settings>; smtp?: { configured?: boolean } }>("/api/admin/settings")
       .then((d) => {
-        if (alive) setState({ key, settings: { ...EMPTY_SETTINGS, ...d.settings } });
+        if (alive)
+          setState({
+            key,
+            settings: { ...EMPTY_SETTINGS, ...d.settings },
+            smtpConfigured: Boolean(d.smtp?.configured),
+          });
       })
       .catch((err) => {
         if (!alive || isAuthLoss(err)) return;
         setLoadError(errorMessage(err));
-        setState({ key, settings: { ...EMPTY_SETTINGS } });
+        setState({ key, settings: { ...EMPTY_SETTINGS }, smtpConfigured: false });
       });
     return () => {
       alive = false;
@@ -106,6 +126,12 @@ export function AdminSettings({ api }: { api: AdminApi }) {
         </p>
       )}
       <WebhookCard api={api} settings={settings} onSaved={() => setReload((r) => r + 1)} />
+      <EmailCard
+        api={api}
+        settings={settings}
+        smtpConfigured={state.smtpConfigured}
+        onSaved={() => setReload((r) => r + 1)}
+      />
       <ContactCard api={api} settings={settings} onSaved={() => setReload((r) => r + 1)} />
       <AreaMapsCard api={api} />
       <PasswordCard api={api} />
@@ -150,7 +176,7 @@ function WebhookCard({
   const test = async () => {
     setTesting(true);
     try {
-      const d = await api<{ ok: boolean; status: string }>("/api/admin/settings/test", {
+      const d = await api<{ ok: boolean; status: string }>("/api/admin/settings/webhook-test", {
         method: "POST",
         body: JSON.stringify(url.trim() ? { url: url.trim() } : {}),
       });
@@ -260,6 +286,216 @@ function WebhookCard({
               </li>
             </ol>
           </div>
+        </div>
+      </AdminCard>
+    </motion.section>
+  );
+}
+
+/* ------------------------------- Email card ------------------------------- */
+
+function EmailCard({
+  api,
+  settings,
+  smtpConfigured,
+  onSaved,
+}: {
+  api: AdminApi;
+  settings: Settings;
+  smtpConfigured: boolean;
+  onSaved: () => void;
+}) {
+  const [user, setUser] = useState(settings.smtp_user);
+  const [pass, setPass] = useState("");
+  const [host, setHost] = useState(settings.smtp_host);
+  const [port, setPort] = useState(settings.smtp_port);
+  const [fromName, setFromName] = useState(settings.smtp_from_name);
+  const [cap, setCap] = useState(settings.b2b_daily_cap);
+  const [auto, setAuto] = useState(settings.b2b_auto_enabled === "on");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const payload: Record<string, string> = {
+        smtp_user: user.trim(),
+        smtp_host: host.trim(),
+        smtp_port: port.trim(),
+        smtp_from_name: fromName.trim(),
+        b2b_daily_cap: cap.trim() || "25",
+        b2b_auto_enabled: auto ? "on" : "off",
+      };
+      if (pass.trim()) payload.smtp_pass = pass.trim();
+      await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(payload) });
+      toast.success(auto && !smtpConfigured ? "Saved — now press 'Send test email'" : "Email automation saved");
+      setPass("");
+      onSaved();
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async () => {
+    setTesting(true);
+    try {
+      await api("/api/admin/settings/email-test", {
+        method: "POST",
+        body: JSON.stringify(user.trim() ? { email: user.trim() } : {}),
+      });
+      toast.success("Test email sent — check the inbox (and spam folder).");
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <motion.section {...fadeUp} transition={{ ...fadeUp.transition, delay: 0.03 }}>
+      <AdminCard>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+              <MailPlus className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-neutral-100">
+                Email automation — B2B sender
+              </h3>
+              <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+                Sends the AI pitch emails to companies from your own Gmail.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
+              smtpConfigured
+                ? "border-[#34C759]/30 bg-[#34C759]/10 text-[#1E8E3E] dark:text-[#4ADE80]"
+                : "border-border bg-muted text-neutral-500 dark:text-neutral-400"
+            }`}
+          >
+            {smtpConfigured ? (
+              <>
+                <BadgeCheck className="h-3.5 w-3.5" /> Connected
+              </>
+            ) : (
+              <>
+                <CircleSlash className="h-3.5 w-3.5" /> Not connected
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="smtp-user" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+              Gmail address (sender)
+            </Label>
+            <Input
+              id="smtp-user"
+              value={user}
+              onChange={(e) => setUser(e.target.value)}
+              placeholder="citylineproperty1@gmail.com"
+              className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="smtp-pass" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+              App Password (16 letters) — saved one stays until you change it
+            </Label>
+            <Input
+              id="smtp-pass"
+              type="password"
+              value={pass}
+              onChange={(e) => setPass(e.target.value)}
+              placeholder={smtpConfigured ? "•••• •••• •••• •••• (saved)" : "abcd efgh ijkl mnop"}
+              className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="smtp-from" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+              From name
+            </Label>
+            <Input
+              id="smtp-from"
+              value={fromName}
+              onChange={(e) => setFromName(e.target.value)}
+              placeholder="City Line Property"
+              className="h-10 rounded-xl border-border text-[13.5px] focus-visible:ring-ring/35"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="b2b-cap" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+              Daily email limit (protects your Gmail)
+            </Label>
+            <Input
+              id="b2b-cap"
+              type="number"
+              min={1}
+              max={200}
+              value={cap}
+              onChange={(e) => setCap(e.target.value)}
+              placeholder="25"
+              className="h-10 rounded-xl border-border text-[13.5px] focus-visible:ring-ring/35"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 sm:col-span-2">
+            <div>
+              <p className="text-[13px] font-semibold text-neutral-900 dark:text-neutral-100">
+                Auto-send every day at 10:00 AM (Pakistan time)
+              </p>
+              <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+                AI writes and emails the oldest NEW companies until the daily limit. You get a WhatsApp summary.
+              </p>
+            </div>
+            <Switch
+              checked={auto}
+              onCheckedChange={(v) => setAuto(v)}
+              aria-label="Toggle daily auto-send"
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button
+            onClick={() => void save()}
+            disabled={saving}
+            className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_BTN}`}
+          >
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            Save email settings
+          </Button>
+          <Button
+            onClick={() => void test()}
+            disabled={testing || (!smtpConfigured && !user.trim())}
+            className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_OUTLINE}`}
+          >
+            {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            Send test email
+          </Button>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-primary/20 bg-accent/60 p-4">
+          <p className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wide text-accent-foreground">
+            <Info className="h-3.5 w-3.5" /> Get your App Password (free, 5 steps)
+          </p>
+          <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[12.5px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+            <li>Open <strong>myaccount.google.com</strong> → <strong>Security</strong>.</li>
+            <li>Turn on <strong>2-Step Verification</strong>.</li>
+            <li>Search &ldquo;<strong>App passwords</strong>&rdquo; → create one, name it &ldquo;CityLine&rdquo;.</li>
+            <li>Copy the <strong>16-letter password</strong> (no spaces needed).</li>
+            <li>Paste it here with your Gmail address → <strong>Save</strong> → <strong>Send test email</strong>.</li>
+          </ol>
+          <p className="mt-2 text-[11.5px] text-neutral-500 dark:text-neutral-400">
+            Keep the limit at 25/day for the first weeks — new Gmail senders stay safe below that.
+          </p>
         </div>
       </AdminCard>
     </motion.section>

@@ -49,6 +49,7 @@ export async function GET(req: NextRequest) {
         createdAt: r.createdAt.toISOString(),
         updatedAt: r.updatedAt.toISOString(),
         pitchAt: r.pitchAt ? r.pitchAt.toISOString() : null,
+        lastEmailedAt: r.lastEmailedAt ? r.lastEmailedAt.toISOString() : null,
         activities: parseProspectActivities(r.activities),
       })),
     });
