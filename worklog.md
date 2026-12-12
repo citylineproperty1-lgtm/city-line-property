@@ -2898,3 +2898,18 @@ Work Log:
 
 Stage Summary:
 - Phase 2 is now truly automated end-to-end: AI finds companies → AI writes each pitch → panel one-click/batch send OR daily 10AM auto-send from the owner's own Gmail (25/day cap, WhatsApp summary). Owner's only job: paste a Gmail App Password once. Phase 3 report cron + CallMeBot webhook unchanged (5-step setup ready to send when owner does it).
+
+---
+Task ID: 137
+Agent: main
+Task: "Option 3 not working" — owner stuck on CallMeBot WhatsApp report; diagnose + harden
+
+Work Log:
+- OWNER: "option 3 is not working, remaining all done". Live-DB diagnostic (.zscripts/tmp/diag-settings.ts): smtp_user+smtp_pass SAVED, webhook_url EMPTY, b2b_auto_enabled=off, 11 B2B prospects all NEW / 0 emailed, last_daily_report snapshot present (cron ran, push SKIPPED=no webhook). → Options 1-2 (email automation, panel report) genuinely done; option 3 = automatic WhatsApp push, blocked because CallMeBot registration never completed (webhook_url never saved).
+- SMTP AUTH VERIFIED LIVE: nodemailer transporter.verify() against smtp.gmail.com:465 with the SAVED password → AUTH OK (Gmail accepts the 4x4 spaced format as pasted, 19 chars incl. 3 spaces); stripped variant also OK. No email fault — owner's Gmail + App Password are correct.
+- ROOT CAUSE (CallMeBot): UI guide lacked the exact bot number (+34 644 51 95 23) and the "save contact first" step; and CallMeBot's registration reply contains a ready-made link with literal "text=Your+Text+Here" — pasted as-is it has no {MESSAGE} placeholder so our bridge would treat it as a JSON-POST gateway and fail.
+- FIX 1 (PUT /api/admin/settings): trim all values server-side; webhook_url that matches api.callmebot.com/whatsapp.php without {MESSAGE} is auto-rewritten (text= param → {MESSAGE}, regex kept literal, verified on 4 URL shapes via bun -e); smtp_pass strips all whitespace on save.
+- FIX 2 (Settings → WebhookCard): retitled "auto alerts (leads + daily report)"; help steps rewritten — exact number +34 644 51 95 23 (save contact first, +34 required), exact copyable message "I allow callmebot to send me messages", paste-link→Save (text= fixed automatically), then "Send test message"; troubleshooting line for "no reply" case.
+- VERIFIED: lint clean; GET / + /api/health 200; dev.log no errors; temp scripts diag-settings.ts / smtp-diag.ts kept in gitignored .zscripts/tmp (no secrets inline).
+Stage Summary:
+- Owner's report confirmed: email + panel options work (SMTP auth verified live). The stuck "option 3" was CallMeBot setup — panel now walks him through it with exact number + exact message, and even a raw pasted CallMeBot link auto-fixes itself on save.

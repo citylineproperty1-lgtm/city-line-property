@@ -198,10 +198,10 @@ function WebhookCard({
             </span>
             <div>
               <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-neutral-100">
-                WhatsApp webhook — auto-send leads
+                WhatsApp webhook — auto alerts (leads + daily report)
               </h3>
               <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
-                Every new website lead is pushed here automatically.
+                New leads, the daily 7AM report and B2B summaries arrive on your WhatsApp.
               </p>
             </div>
           </div>
@@ -264,27 +264,35 @@ function WebhookCard({
             </p>
             <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[12.5px] leading-relaxed text-neutral-600 dark:text-neutral-300">
               <li>
-                Register your WhatsApp number with{" "}
-                <strong>@CallMeBot</strong> (message &ldquo;I allow callmebot to send me
-                messages&rdquo; to their bot) to get your personal{" "}
-                <code className="rounded bg-card/70 px-1 py-px text-[11px]">apikey</code>.
+                Save this number in your phone contacts (name it &ldquo;CallMeBot&rdquo;):{" "}
+                <strong className="text-neutral-800 dark:text-neutral-100">+34 644 51 95 23</strong>{" "}
+                (Spanish number — the +34 is required).
               </li>
               <li>
-                Paste a URL shaped like{" "}
-                <code className="mt-0.5 block break-all rounded-lg bg-card/80 px-2 py-1 text-[11px] text-neutral-700 dark:text-neutral-200">
-                  https://api.callmebot.com/whatsapp.php?phone=923094499940&amp;text=
-                  {"{MESSAGE}"}&amp;apikey=XXXX
+                Open WhatsApp and send this exact one-line message (English) to that contact:{" "}
+                <code className="rounded bg-card/70 px-1 py-px text-[11px]">
+                  I allow callmebot to send me messages
                 </code>
+                . Wait 1–5 minutes for their reply.
               </li>
               <li>
-                <code className="text-[11px]">{"{MESSAGE}"}</code> is replaced with the lead brief —
-                name, phone, interest and message — before the request is sent.
+                The reply contains your personal link with{" "}
+                <code className="rounded bg-card/70 px-1 py-px text-[11px]">apikey=…</code>. Paste the
+                whole link in the Webhook URL field above and press <strong>Save</strong> — the{" "}
+                <code className="text-[11px]">text=</code> part is fixed automatically, no editing
+                needed.
               </li>
               <li>
-                Any Make.com / n8n / Zapier webhook URL also works — those receive a JSON POST with
-                the full lead payload instead.
+                Press <strong>Send test message</strong>. If the test WhatsApp arrives on your phone,
+                everything is live: new leads, the daily 7AM report and B2B summaries all arrive
+                automatically.
               </li>
             </ol>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              No reply from CallMeBot? Check: contact saved with +34, message text exactly as above,
+              sent from your normal WhatsApp app. Still nothing after 10 minutes — send the message
+              again. (Make.com / n8n / Zapier URLs also work — they receive a JSON POST.)
+            </p>
           </div>
         </div>
       </AdminCard>

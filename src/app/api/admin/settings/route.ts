@@ -51,14 +51,26 @@ export async function PUT(req: NextRequest) {
     const updates: [string, string][] = [];
     for (const key of ALLOWED) {
       if (body[key] !== undefined) {
-        updates.push([key, body[key].toString()]);
+        let value = body[key].toString().trim();
+        // CallMeBot's registration reply contains a ready-made link with a
+        // literal "text=Your+Text+Here". Swap in our {MESSAGE} placeholder so
+        // the GET bridge works without the owner editing the URL by hand.
+        if (
+          key === "webhook_url" &&
+          /api\.callmebot\.com\/whatsapp\.php/i.test(value) &&
+          !value.includes("{MESSAGE}")
+        ) {
+          value = value.replace(/([?&])text=[^&]*/i, "$1text={MESSAGE}");
+        }
+        updates.push([key, value]);
       }
     }
     // smtp_pass is write-only: store only when a NEW non-empty password is
     // pasted. An empty value means "keep the saved one" (so the owner can
     // save other email fields without re-entering the app password).
     if (typeof body.smtp_pass === "string" && body.smtp_pass.trim() !== "") {
-      updates.push(["smtp_pass", body.smtp_pass.trim()]);
+      // Gmail shows app passwords as 4 groups with spaces — strip them.
+      updates.push(["smtp_pass", body.smtp_pass.replace(/\s+/g, "")]);
     }
     for (const [key, value] of updates) {
       await setSetting(key, value);
