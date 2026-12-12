@@ -4,6 +4,7 @@ import { guardAdmin } from "@/lib/auth";
 import { setSetting, getSetting } from "@/lib/whatsapp";
 import { getEmailSettings, publicEmailSettings } from "@/lib/email";
 import { getTelegramSettings, publicTelegramSettings } from "@/lib/telegram";
+import { getWaCloudSettings, publicWaCloudSettings } from "@/lib/wa-cloud";
 import { AREA_GUIDES } from "@/lib/areas";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +27,10 @@ const ALLOWED = [
   "smtp_from_name",
   "b2b_daily_cap",
   "b2b_auto_enabled",
+  // WhatsApp Cloud API (official alert channel) — token handled write-only below
+  "wa_phone_number_id",
+  "wa_alerts_to",
+  "wa_template_name",
   ...AREA_MAP_KEYS,
 ];
 
@@ -36,11 +41,12 @@ export async function GET() {
   try {
     const rows = await db.setting.findMany({ where: { key: { in: ALLOWED } } });
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-    const [smtp, telegram] = await Promise.all([
+    const [smtp, telegram, waCloud] = await Promise.all([
       publicEmailSettings(await getEmailSettings()),
       publicTelegramSettings(await getTelegramSettings()),
+      publicWaCloudSettings(await getWaCloudSettings()),
     ]);
-    return NextResponse.json({ settings: map, smtp, telegram });
+    return NextResponse.json({ settings: map, smtp, telegram, waCloud });
   } catch (e) {
     console.error("GET /api/admin/settings", e);
     return NextResponse.json({ error: "Failed to load settings" }, { status: 500 });
@@ -80,6 +86,10 @@ export async function PUT(req: NextRequest) {
     // paste, never returned by GET. Empty = keep the saved token.
     if (typeof body.telegram_bot_token === "string" && body.telegram_bot_token.trim() !== "") {
       updates.push(["telegram_bot_token", body.telegram_bot_token.trim()]);
+    }
+    // wa_cloud_token is write-only (Meta Cloud API access token).
+    if (typeof body.wa_cloud_token === "string" && body.wa_cloud_token.trim() !== "") {
+      updates.push(["wa_cloud_token", body.wa_cloud_token.trim()]);
     }
     for (const [key, value] of updates) {
       await setSetting(key, value);

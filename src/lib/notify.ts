@@ -12,11 +12,12 @@
 
 import { getSetting } from "./whatsapp";
 import { getTelegramSettings, sendTelegram } from "./telegram";
+import { getWaCloudSettings, sendWaCloud } from "./wa-cloud";
 
 export type NotifyStatus = "SENT" | "FAILED" | "SKIPPED";
 
 export interface NotifyChannelResult {
-  channel: "whatsapp" | "telegram";
+  channel: "whatsapp" | "wa_cloud" | "telegram";
   ok: boolean;
   note?: string;
 }
@@ -49,14 +50,22 @@ async function pushWebhookBridge(
   }
 }
 
-/** Send one message to every configured owner channel (webhook + Telegram). */
+/** Send one message to every configured owner channel (webhook + Cloud API + Telegram). */
 export async function notifyOwner(message: string, type = "notice"): Promise<NotifyResult> {
-  const [url, tg] = await Promise.all([getSetting("webhook_url"), getTelegramSettings()]);
+  const [url, waCloud, tg] = await Promise.all([
+    getSetting("webhook_url"),
+    getWaCloudSettings(),
+    getTelegramSettings(),
+  ]);
   const channels: NotifyChannelResult[] = [];
 
   if (url.trim()) {
     const r = await pushWebhookBridge(url.trim(), message, type);
     channels.push({ channel: "whatsapp", ok: r.ok, note: r.note });
+  }
+  if (waCloud.configured) {
+    const r = await sendWaCloud(message);
+    channels.push({ channel: "wa_cloud", ok: r.ok, note: r.error });
   }
   if (tg.configured && tg.chatFound) {
     const r = await sendTelegram(message);

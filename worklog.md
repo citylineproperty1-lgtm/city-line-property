@@ -2929,3 +2929,18 @@ Work Log:
 - VERIFIED: lint clean; temp script .zscripts/tmp/tg-check.ts hit REAL api.telegram.org with fake token → all three calls return friendly 401 guidance; saved settings untouched (configured:false). Dev: home 200, new routes 401-guarded (compile OK), dev.log clean.
 Stage Summary:
 - Owner now has TWO independent ways to get automatic WhatsApp-style alerts. Telegram path is official API and cannot go silent like CallMeBot: create bot with @BotFather → paste token → press START on the bot → Find my chat → Send test message. Leads, daily 7AM report and B2B summaries all flow through the same pipes.
+
+---
+Task ID: 139
+Agent: main
+Task: WhatsApp Cloud API — official alert channel (owner: "people does not use telegram, we have only to focus on whatsapp")
+
+Work Log:
+- OWNER rejects Telegram (his market does not use it) → WhatsApp-only focus. Chosen path: Meta WhatsApp Cloud API — official, free tier, zero ban risk, and the prerequisite for the Phase 1 official follow-up agent later. CallMeBot stays as an optional legacy bridge (card demoted to "free bridge — try Cloud API card first").
+- NEW src/lib/wa-cloud.ts: getWaCloudSettings/publicWaCloudSettings (token write-only; wa_phone_number_id / wa_alerts_to digits-normalised / wa_template_name optional), callMeta → graph.facebook.com/v21.0/{pid}/messages (15s timeout), friendlyMetaError mapping (190/OAuthException → token wrong+System User hint; 131030/131032 → recipient not verified in 'To' list; 131047 → 24h window closed → send 'hi' to test number or set template; 4/80007/130429 → rate limit), sendWaCloud(): template mode (utility template name + single {{1}} body param, message sliced to 1000 chars — reliable outside the 24h window, for the 7AM report) or free-form text mode (4000-char slice) when no template set.
+- notify.ts: third channel "wa_cloud" wired into notifyOwner (webhook_url + wa_cloud + telegram all fire when configured; SENT if any accepted).
+- Settings API: ALLOWED += wa_phone_number_id/wa_alerts_to/wa_template_name; GET returns waCloud:{configured,phoneNumberId,alertsTo,templateName}; PUT stores write-only wa_cloud_token on non-empty paste. NEW POST /api/admin/settings/wa-cloud-test (guardAdmin, sample message via saved creds).
+- UI (admin-settings): NEW "WhatsApp Cloud API — official (recommended)" card placed directly under the webhook card — Phone number ID + alerts-to number + password-style token + optional template name, Save / Send test message, 6-step Meta setup guide (developers.facebook.com → Business app → WhatsApp → API Setup → copy Phone number ID + token → add own number under 'To' with OTP → save → send 'hi' to test number → test) + permanent System-User token step + template note for the 7AM report. Webhook card subtitle now points to the Cloud API card. TelegramCard demoted to the very bottom and retitled "optional backup (only if you want it)".
+- VERIFIED: lint clean; temp script .zscripts/tmp/wa-cloud-check.ts vs REAL graph.facebook.com — fake token → code 190 + friendly guidance in BOTH free-form and template modes, nothing persisted (configured:false); dev home 200, wa-cloud-test 401-guarded, dev.log clean.
+Stage Summary:
+- WhatsApp-only alert stack, owner's choice: official Meta Cloud API card guides him once (~15 min) to a free test number + token; afterwards leads, daily 7AM report and B2B summaries land on his WhatsApp with zero ban risk, and one utility template later the 7AM cron is fully unattended. CallMeBot and Telegram remain as optional fallbacks but are no longer the focus.

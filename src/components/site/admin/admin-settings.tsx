@@ -59,6 +59,9 @@ interface Settings {
   smtp_from_name: string;
   b2b_daily_cap: string;
   b2b_auto_enabled: string;
+  wa_phone_number_id: string;
+  wa_alerts_to: string;
+  wa_template_name: string;
 }
 
 const EMPTY_SETTINGS: Settings = {
@@ -74,6 +77,9 @@ const EMPTY_SETTINGS: Settings = {
   smtp_from_name: "",
   b2b_daily_cap: "",
   b2b_auto_enabled: "",
+  wa_phone_number_id: "",
+  wa_alerts_to: "",
+  wa_template_name: "",
 };
 
 export function AdminSettings({ api }: { api: AdminApi }) {
@@ -82,6 +88,7 @@ export function AdminSettings({ api }: { api: AdminApi }) {
     settings: Settings;
     smtpConfigured: boolean;
     telegram: { configured: boolean; chatFound: boolean; chatId: string };
+    waCloud: { configured: boolean; phoneNumberId: string; alertsTo: string; templateName: string };
   } | null>(null);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -93,6 +100,7 @@ export function AdminSettings({ api }: { api: AdminApi }) {
       settings: Partial<Settings>;
       smtp?: { configured?: boolean };
       telegram?: { configured?: boolean; chatFound?: boolean; chatId?: string };
+      waCloud?: { configured?: boolean; phoneNumberId?: string; alertsTo?: string; templateName?: string };
     }>("/api/admin/settings")
       .then((d) => {
         if (alive)
@@ -105,6 +113,12 @@ export function AdminSettings({ api }: { api: AdminApi }) {
               chatFound: Boolean(d.telegram?.chatFound),
               chatId: d.telegram?.chatId ?? "",
             },
+            waCloud: {
+              configured: Boolean(d.waCloud?.configured),
+              phoneNumberId: d.waCloud?.phoneNumberId ?? "",
+              alertsTo: d.waCloud?.alertsTo ?? "",
+              templateName: d.waCloud?.templateName ?? "",
+            },
           });
       })
       .catch((err) => {
@@ -115,6 +129,7 @@ export function AdminSettings({ api }: { api: AdminApi }) {
           settings: { ...EMPTY_SETTINGS },
           smtpConfigured: false,
           telegram: { configured: false, chatFound: false, chatId: "" },
+          waCloud: { configured: false, phoneNumberId: "", alertsTo: "", templateName: "" },
         });
       });
     return () => {
@@ -145,9 +160,10 @@ export function AdminSettings({ api }: { api: AdminApi }) {
         </p>
       )}
       <WebhookCard api={api} settings={settings} onSaved={() => setReload((r) => r + 1)} />
-      <TelegramCard
+      <WaCloudCard
         api={api}
-        telegram={state.telegram}
+        settings={settings}
+        waCloud={state.waCloud}
         onSaved={() => setReload((r) => r + 1)}
       />
       <EmailCard
@@ -159,6 +175,11 @@ export function AdminSettings({ api }: { api: AdminApi }) {
       <ContactCard api={api} settings={settings} onSaved={() => setReload((r) => r + 1)} />
       <AreaMapsCard api={api} />
       <PasswordCard api={api} />
+      <TelegramCard
+        api={api}
+        telegram={state.telegram}
+        onSaved={() => setReload((r) => r + 1)}
+      />
     </div>
   );
 }
@@ -225,7 +246,8 @@ function WebhookCard({
                 WhatsApp webhook — auto alerts (leads + daily report)
               </h3>
               <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
-                New leads, the daily 7AM report and B2B summaries arrive on your WhatsApp.
+                Free bridge (CallMeBot). No reply from them? Use the official{" "}
+                <strong>WhatsApp Cloud API</strong> card below.
               </p>
             </div>
           </div>
@@ -328,6 +350,220 @@ function WebhookCard({
   );
 }
 
+/* --------------------------- WhatsApp Cloud card -------------------------- */
+
+function WaCloudCard({
+  api,
+  settings,
+  waCloud,
+  onSaved,
+}: {
+  api: AdminApi;
+  settings: Settings;
+  waCloud: { configured: boolean; phoneNumberId: string; alertsTo: string; templateName: string };
+  onSaved: () => void;
+}) {
+  const [token, setToken] = useState("");
+  const [phoneNumberId, setPhoneNumberId] = useState(settings.wa_phone_number_id);
+  const [alertsTo, setAlertsTo] = useState(settings.wa_alerts_to);
+  const [templateName, setTemplateName] = useState(settings.wa_template_name);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const body: Record<string, string> = {
+        wa_phone_number_id: phoneNumberId.trim(),
+        wa_alerts_to: alertsTo.trim(),
+        wa_template_name: templateName.trim(),
+      };
+      if (token.trim()) body.wa_cloud_token = token.trim();
+      await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(body) });
+      toast.success("WhatsApp Cloud API settings saved");
+      setToken("");
+      onSaved();
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async () => {
+    setTesting(true);
+    try {
+      await api("/api/admin/settings/wa-cloud-test", { method: "POST", body: JSON.stringify({}) });
+      toast.success("Test message sent — check your WhatsApp");
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <motion.section {...fadeUp}>
+      <AdminCard>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+              <BadgeCheck className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-neutral-100">
+                WhatsApp Cloud API — official (recommended)
+              </h3>
+              <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+                Meta&apos;s own API. Free, safe for your number, always works. Leads + daily 7AM
+                report + B2B summaries arrive on your WhatsApp.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
+              waCloud.configured
+                ? "border-[#34C759]/30 bg-[#34C759]/10 text-[#1E8E3E] dark:text-[#4ADE80]"
+                : "border-border bg-muted text-neutral-500 dark:text-neutral-400"
+            }`}
+          >
+            {waCloud.configured ? (
+              <>
+                <BadgeCheck className="h-3.5 w-3.5" /> Connected
+              </>
+            ) : (
+              <>
+                <CircleSlash className="h-3.5 w-3.5" /> Not connected
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-pid" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+                Phone number ID (Meta dashboard)
+              </Label>
+              <Input
+                id="wa-pid"
+                value={phoneNumberId}
+                onChange={(e) => setPhoneNumberId(e.target.value)}
+                placeholder="123456789012345"
+                className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-to" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+                Your WhatsApp number that receives alerts
+              </Label>
+              <Input
+                id="wa-to"
+                value={alertsTo}
+                onChange={(e) => setAlertsTo(e.target.value)}
+                placeholder="923094499940"
+                className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-token" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+                Access token — write-only, stays on the server
+              </Label>
+              <Input
+                id="wa-token"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="EAAG… (paste new token to replace)"
+                className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+                autoComplete="off"
+                spellCheck={false}
+                type="password"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-tpl" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+                Template name (optional — for the 7AM report)
+              </Label>
+              <Input
+                id="wa-tpl"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                placeholder="clp_alert (utility, body = {{1}})"
+                className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={() => void save()}
+              disabled={saving || !phoneNumberId.trim() || !alertsTo.trim()}
+              className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_BTN}`}
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Save
+            </Button>
+            <Button
+              onClick={() => void test()}
+              disabled={testing || !waCloud.configured}
+              className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_OUTLINE}`}
+            >
+              {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Send test message
+            </Button>
+          </div>
+
+          <div className="rounded-2xl border border-primary/20 bg-accent/60 p-4">
+            <p className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wide text-accent-foreground">
+              <Info className="h-3.5 w-3.5" /> Setup — about 15 minutes, one time
+            </p>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[12.5px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+              <li>
+                Open <strong>developers.facebook.com</strong> → log in with your Facebook account →
+                <strong> My Apps</strong> → <strong>Create App</strong> → pick{" "}
+                <strong>Business</strong> → Create.
+              </li>
+              <li>
+                In the app, find <strong>WhatsApp</strong> → <strong>API Setup</strong>. It shows a
+                TEST number and a <strong>Phone number ID</strong> — copy the ID here.
+              </li>
+              <li>
+                Same page, under <strong>To</strong>: add YOUR WhatsApp number (with 92, no +) and
+                verify it with the code WhatsApp sends you.
+              </li>
+              <li>
+                Copy the <strong>Access token</strong> shown on the same page → paste it above.
+              </li>
+              <li>
+                Press <strong>Save</strong>. In your WhatsApp, send <code className="text-[11px]">hi</code>{" "}
+                to the TEST number once → then press <strong>Send test message</strong>.
+              </li>
+              <li>
+                Later, make the token permanent: business.facebook.com → Business Settings →{" "}
+                <strong>System users</strong> → Add (Admin) → Generate token → tick{" "}
+                <code className="text-[11px]">whatsapp_business_messaging</code> → paste the new
+                token here again. The 24-hour test token expires — this one never does.
+              </li>
+            </ol>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              For the automatic 7AM report, create one template in the Meta dashboard (WhatsApp →
+              Templates → Utility, name <code className="text-[11px]">clp_alert</code>, body{" "}
+              <code className="text-[11px]">{"{{1}}"}</code>) and put the name in the Template field
+              above. Until then the report button works whenever the 24-hour window is open (send{" "}
+              <code className="text-[11px]">hi</code> to the test number to open it).
+            </p>
+          </div>
+        </div>
+      </AdminCard>
+    </motion.section>
+  );
+}
+
 /* ------------------------------ Telegram card ----------------------------- */
 
 function TelegramCard({
@@ -404,7 +640,7 @@ function TelegramCard({
             </span>
             <div>
               <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-neutral-100">
-                Telegram alerts — official backup (recommended)
+                Telegram alerts — optional backup (only if you want it)
               </h3>
               <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
                 Same alerts as WhatsApp — leads, daily 7AM report, B2B summaries. Official free API,
