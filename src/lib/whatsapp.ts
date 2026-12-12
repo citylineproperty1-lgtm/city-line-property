@@ -13,6 +13,7 @@
  *     answer any lead (or the customer) directly from the panel.
  */
 import { db } from "./db";
+import { notifyOwner } from "./notify";
 
 export async function getSetting(key: string): Promise<string | null> {
   const row = await db.setting.findUnique({ where: { key } });
@@ -60,13 +61,23 @@ export async function dispatchLeadWebhook(leadId: string): Promise<WaDelivery> {
   });
   if (!lead) return "SKIPPED";
 
+  const message = buildLeadMessage(lead);
   const url = await getSetting("webhook_url");
   if (!url) {
-    await db.lead.update({ where: { id: leadId }, data: { waStatus: "SKIPPED" } });
-    return "SKIPPED";
+    // No WhatsApp bridge — try the Telegram backup channel (official API).
+    const r = await notifyOwner(message, "lead");
+    const status: WaDelivery = r.status;
+    await db.lead.update({
+      where: { id: leadId },
+      data:
+        status === "SENT"
+          ? { waStatus: "SENT", waSentAt: new Date(), waError: null }
+          : status === "FAILED"
+            ? { waStatus: "FAILED", waError: r.channels.map((c) => `${c.channel}: ${c.note ?? "error"}`).join("; ").slice(0, 300) }
+            : { waStatus: "SKIPPED" },
+    });
+    return status;
   }
-
-  const message = buildLeadMessage(lead);
   const payload = {
     type: "lead",
     timestamp: new Date().toISOString(),

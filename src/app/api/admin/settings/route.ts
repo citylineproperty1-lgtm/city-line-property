@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { guardAdmin } from "@/lib/auth";
 import { setSetting, getSetting } from "@/lib/whatsapp";
 import { getEmailSettings, publicEmailSettings } from "@/lib/email";
+import { getTelegramSettings, publicTelegramSettings } from "@/lib/telegram";
 import { AREA_GUIDES } from "@/lib/areas";
 
 export const dynamic = "force-dynamic";
@@ -35,8 +36,11 @@ export async function GET() {
   try {
     const rows = await db.setting.findMany({ where: { key: { in: ALLOWED } } });
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-    const smtp = publicEmailSettings(await getEmailSettings());
-    return NextResponse.json({ settings: map, smtp });
+    const [smtp, telegram] = await Promise.all([
+      publicEmailSettings(await getEmailSettings()),
+      publicTelegramSettings(await getTelegramSettings()),
+    ]);
+    return NextResponse.json({ settings: map, smtp, telegram });
   } catch (e) {
     console.error("GET /api/admin/settings", e);
     return NextResponse.json({ error: "Failed to load settings" }, { status: 500 });
@@ -71,6 +75,11 @@ export async function PUT(req: NextRequest) {
     if (typeof body.smtp_pass === "string" && body.smtp_pass.trim() !== "") {
       // Gmail shows app passwords as 4 groups with spaces — strip them.
       updates.push(["smtp_pass", body.smtp_pass.replace(/\s+/g, "")]);
+    }
+    // telegram_bot_token is write-only like smtp_pass: stored on a non-empty
+    // paste, never returned by GET. Empty = keep the saved token.
+    if (typeof body.telegram_bot_token === "string" && body.telegram_bot_token.trim() !== "") {
+      updates.push(["telegram_bot_token", body.telegram_bot_token.trim()]);
     }
     for (const [key, value] of updates) {
       await setSetting(key, value);

@@ -77,26 +77,45 @@ const EMPTY_SETTINGS: Settings = {
 };
 
 export function AdminSettings({ api }: { api: AdminApi }) {
-  const [state, setState] = useState<{ key: string; settings: Settings; smtpConfigured: boolean } | null>(null);
+  const [state, setState] = useState<{
+    key: string;
+    settings: Settings;
+    smtpConfigured: boolean;
+    telegram: { configured: boolean; chatFound: boolean; chatId: string };
+  } | null>(null);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const key = `settings-${reload}`;
 
   useEffect(() => {
     let alive = true;
-    api<{ settings: Partial<Settings>; smtp?: { configured?: boolean } }>("/api/admin/settings")
+    api<{
+      settings: Partial<Settings>;
+      smtp?: { configured?: boolean };
+      telegram?: { configured?: boolean; chatFound?: boolean; chatId?: string };
+    }>("/api/admin/settings")
       .then((d) => {
         if (alive)
           setState({
             key,
             settings: { ...EMPTY_SETTINGS, ...d.settings },
             smtpConfigured: Boolean(d.smtp?.configured),
+            telegram: {
+              configured: Boolean(d.telegram?.configured),
+              chatFound: Boolean(d.telegram?.chatFound),
+              chatId: d.telegram?.chatId ?? "",
+            },
           });
       })
       .catch((err) => {
         if (!alive || isAuthLoss(err)) return;
         setLoadError(errorMessage(err));
-        setState({ key, settings: { ...EMPTY_SETTINGS }, smtpConfigured: false });
+        setState({
+          key,
+          settings: { ...EMPTY_SETTINGS },
+          smtpConfigured: false,
+          telegram: { configured: false, chatFound: false, chatId: "" },
+        });
       });
     return () => {
       alive = false;
@@ -126,6 +145,11 @@ export function AdminSettings({ api }: { api: AdminApi }) {
         </p>
       )}
       <WebhookCard api={api} settings={settings} onSaved={() => setReload((r) => r + 1)} />
+      <TelegramCard
+        api={api}
+        telegram={state.telegram}
+        onSaved={() => setReload((r) => r + 1)}
+      />
       <EmailCard
         api={api}
         settings={settings}
@@ -292,6 +316,204 @@ function WebhookCard({
               No reply from CallMeBot? Check: contact saved with +34, message text exactly as above,
               sent from your normal WhatsApp app. Still nothing after 10 minutes — send the message
               again. (Make.com / n8n / Zapier URLs also work — they receive a JSON POST.)
+            </p>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              No reply from CallMeBot at all? Use the <strong>Telegram</strong> card below — official
+              free API, same alerts, no third-party bridge.
+            </p>
+          </div>
+        </div>
+      </AdminCard>
+    </motion.section>
+  );
+}
+
+/* ------------------------------ Telegram card ----------------------------- */
+
+function TelegramCard({
+  api,
+  telegram,
+  onSaved,
+}: {
+  api: AdminApi;
+  telegram: { configured: boolean; chatFound: boolean; chatId: string };
+  onSaved: () => void;
+}) {
+  const [token, setToken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api("/api/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ telegram_bot_token: token.trim() }),
+      });
+      toast.success("Telegram bot token saved");
+      setToken("");
+      onSaved();
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const findChat = async () => {
+    setChecking(true);
+    try {
+      const d = await api<{ ok: boolean; chatId: string; name?: string; bot?: { username?: string } }>(
+        "/api/admin/settings/telegram-check",
+        { method: "POST", body: JSON.stringify(token.trim() ? { token: token.trim() } : {}) }
+      );
+      toast.success(
+        `Chat linked: ${d.name ?? d.chatId}${d.bot?.username ? ` (bot @${d.bot.username})` : ""}`
+      );
+      setToken("");
+      onSaved();
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const test = async () => {
+    setTesting(true);
+    try {
+      await api("/api/admin/settings/telegram-test", { method: "POST", body: JSON.stringify({}) });
+      toast.success("Test message sent — check your Telegram");
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const active = telegram.configured && telegram.chatFound;
+
+  return (
+    <motion.section {...fadeUp}>
+      <AdminCard>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+              <Send className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-neutral-100">
+                Telegram alerts — official backup (recommended)
+              </h3>
+              <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+                Same alerts as WhatsApp — leads, daily 7AM report, B2B summaries. Official free API,
+                no third-party bridge.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
+              active
+                ? "border-[#34C759]/30 bg-[#34C759]/10 text-[#1E8E3E] dark:text-[#4ADE80]"
+                : telegram.configured
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  : "border-border bg-muted text-neutral-500 dark:text-neutral-400"
+            }`}
+          >
+            {active ? (
+              <>
+                <BadgeCheck className="h-3.5 w-3.5" /> Active (chat {telegram.chatId})
+              </>
+            ) : telegram.configured ? (
+              <>
+                <CircleSlash className="h-3.5 w-3.5" /> Token saved — link your chat
+              </>
+            ) : (
+              <>
+                <CircleSlash className="h-3.5 w-3.5" /> Not set up
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="tg-token" className="text-[12px] text-neutral-500 dark:text-neutral-400">
+              Bot token (from @BotFather) — write-only, stays on the server
+            </Label>
+            <Input
+              id="tg-token"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              className="h-10 rounded-xl border-border font-mono text-[12.5px] focus-visible:ring-ring/35"
+              autoComplete="off"
+              spellCheck={false}
+              type="password"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={() => void save()}
+              disabled={saving || !token.trim()}
+              className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_BTN}`}
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Save token
+            </Button>
+            <Button
+              onClick={() => void findChat()}
+              disabled={checking || (!telegram.configured && !token.trim())}
+              className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_OUTLINE}`}
+            >
+              {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <BadgeCheck className="h-4 w-4" />}
+              Find my chat
+            </Button>
+            <Button
+              onClick={() => void test()}
+              disabled={testing || !telegram.chatFound}
+              className={`h-10 rounded-xl px-5 text-[13px] font-semibold ${BRAND_OUTLINE}`}
+            >
+              {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Send test message
+            </Button>
+          </div>
+
+          <div className="rounded-2xl border border-primary/20 bg-accent/60 p-4">
+            <p className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wide text-accent-foreground">
+              <Info className="h-3.5 w-3.5" /> Setup — 5 steps, about 5 minutes
+            </p>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[12.5px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+              <li>
+                Install the <strong>Telegram</strong> app on your phone (free, Play Store / App
+                Store) and sign up with your number.
+              </li>
+              <li>
+                In Telegram, search <strong>@BotFather</strong> and send it:{" "}
+                <code className="rounded bg-card/70 px-1 py-px text-[11px]">/newbot</code>
+              </li>
+              <li>
+                It asks a name → type <code className="rounded bg-card/70 px-1 py-px text-[11px]">City Line Alerts</code>.
+                Then a username → anything ending in <code className="rounded bg-card/70 px-1 py-px text-[11px]">_bot</code>{" "}
+                (example: <code className="rounded bg-card/70 px-1 py-px text-[11px]">cityline_alerts_bot</code>).
+              </li>
+              <li>
+                BotFather replies with a <strong>token</strong> (long text with a{" "}
+                <code className="text-[11px]">:</code> in the middle). Copy it → paste above →{" "}
+                <strong>Save token</strong>.
+              </li>
+              <li>
+                Open your bot (the <code className="text-[11px]">t.me/…</code> link BotFather gives
+                you) → press <strong>START</strong> → send <code className="text-[11px]">hi</code>.
+                Then come back and press <strong>Find my chat</strong> →{" "}
+                <strong>Send test message</strong>.
+              </li>
+            </ol>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              &ldquo;Find my chat&rdquo; reads your bot&apos;s inbox and links your chat
+              automatically. Works side by side with the WhatsApp webhook — when both are set, the
+              report arrives on both.
             </p>
           </div>
         </div>

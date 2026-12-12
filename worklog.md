@@ -2913,3 +2913,19 @@ Work Log:
 - VERIFIED: lint clean; GET / + /api/health 200; dev.log no errors; temp scripts diag-settings.ts / smtp-diag.ts kept in gitignored .zscripts/tmp (no secrets inline).
 Stage Summary:
 - Owner's report confirmed: email + panel options work (SMTP auth verified live). The stuck "option 3" was CallMeBot setup — panel now walks him through it with exact number + exact message, and even a raw pasted CallMeBot link auto-fixes itself on save.
+
+---
+Task ID: 138
+Agent: main
+Task: Telegram alerts — official backup channel (owner: "no response coming on that numbers you give me")
+
+Work Log:
+- OWNER: CallMeBot never replied to his registration message → pivot to Telegram Bot API (official, free, no third-party bridge, no ban risk). Built as a SECOND channel: WhatsApp webhook still works when/if CallMeBot comes alive; both channels fire when both are configured.
+- NEW src/lib/telegram.ts: getTelegramSettings/publicTelegramSettings (token write-only, chat id stored via Setting), tgCall wrapper (15s timeout, JSON), friendlyTgError (401 → "token wrong, copy from @BotFather again", 429 rate limit), getBotInfo (getMe), detectChatId (getUpdates → first chat id saved, friendly "inbox empty — press START and send a message" hint), sendTelegram (sendMessage, guards for missing token/chat).
+- NEW src/lib/notify.ts: notifyOwner(message,type) — sends to EVERY configured channel (webhook_url bridge GET/POST + Telegram), returns {status SENT|FAILED|SKIPPED, channels[]}.
+- WIRED: daily-report.ts pushOwnerMessage → thin wrapper over notifyOwner (cron routes unchanged, signature same). whatsapp.ts dispatchLeadWebhook → when no webhook_url, falls back to notifyOwner (Telegram), waStatus/waError recorded per channel. B2B cron summary + daily report now arrive on both channels automatically.
+- API: GET /api/admin/settings now returns telegram:{configured,chatFound,chatId}; PUT accepts write-only telegram_bot_token (empty = keep saved). NEW POST /api/admin/settings/telegram-check (getMe + getUpdates → auto-link chat, saves telegram_chat_id) and POST /api/admin/settings/telegram-test (sample message to linked chat). Both guardAdmin'd.
+- UI: Settings → new "Telegram alerts — official backup (recommended)" card (Send icon, 3-state chip: Active chat-id / Token saved—link chat / Not set up, password-style token input, Save token / Find my chat / Send test message buttons, 5-step @BotFather guide + side-by-side note). Webhook card troubleshooting now points to Telegram card. Overview button relabelled "Send to my WhatsApp / Telegram", SKIPPED toast updated (reports/daily hint mentions both channels).
+- VERIFIED: lint clean; temp script .zscripts/tmp/tg-check.ts hit REAL api.telegram.org with fake token → all three calls return friendly 401 guidance; saved settings untouched (configured:false). Dev: home 200, new routes 401-guarded (compile OK), dev.log clean.
+Stage Summary:
+- Owner now has TWO independent ways to get automatic WhatsApp-style alerts. Telegram path is official API and cannot go silent like CallMeBot: create bot with @BotFather → paste token → press START on the bot → Find my chat → Send test message. Leads, daily 7AM report and B2B summaries all flow through the same pipes.

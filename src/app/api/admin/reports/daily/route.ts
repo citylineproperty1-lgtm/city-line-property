@@ -41,7 +41,7 @@ export async function POST() {
       status,
       ...(status === "SKIPPED"
         ? {
-            hint: "No webhook configured — add one in Settings (webhook_url) or copy the report and paste it into WhatsApp.",
+            hint: "No alert channel connected yet — in Settings connect the WhatsApp webhook or Telegram, or just copy the report.",
           }
         : {}),
     });

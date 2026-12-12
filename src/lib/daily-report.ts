@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import ZAI from "z-ai-web-dev-sdk";
 import { DEFAULT_ENV_MODEL, ensureZaiConfig, isEnvConfigured } from "@/lib/zai-config";
 import { getSetting } from "@/lib/whatsapp";
+import { notifyOwner } from "@/lib/notify";
 
 /**
  * Phase 3 — daily CRM report for the owner.
@@ -261,37 +262,20 @@ export async function buildDailyReport(): Promise<DailyReport> {
 
 export type PushStatus = "SENT" | "FAILED" | "SKIPPED";
 
-/** Push any plain-text message to the owner through the configured webhook bridge. */
+/**
+ * Push any plain-text message to the owner on every configured channel:
+ * WhatsApp webhook bridge (CallMeBot) and/or Telegram (official API backup).
+ * Kept as a thin wrapper over notifyOwner() so cron routes stay unchanged.
+ */
 export async function pushOwnerMessage(
   message: string,
   type = "daily_report"
 ): Promise<PushStatus> {
-  const url = await getSetting("webhook_url");
-  if (!url) return "SKIPPED";
-  try {
-    let ok = false;
-    let note = "";
-    if (url.includes("{MESSAGE}")) {
-      const target = url.replaceAll("{MESSAGE}", encodeURIComponent(message));
-      const res = await fetch(target, { method: "GET", signal: AbortSignal.timeout(10_000) });
-      ok = res.ok;
-      note = `HTTP ${res.status}`;
-    } else {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, timestamp: new Date().toISOString(), message }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      ok = res.ok;
-      note = `HTTP ${res.status}`;
-    }
-    if (!ok) console.error("pushOwnerMessage webhook responded", note);
-    return ok ? "SENT" : "FAILED";
-  } catch (err) {
-    console.error("pushOwnerMessage failed", err);
-    return "FAILED";
+  const r = await notifyOwner(message, type);
+  for (const c of r.channels) {
+    if (!c.ok) console.error(`pushOwnerMessage ${c.channel} failed`, c.note);
   }
+  return r.status;
 }
 
 /** Persist the latest report snapshot so the panel can show what was sent. */

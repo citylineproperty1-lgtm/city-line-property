@@ -556,11 +556,11 @@ function DailyReportCard({ api }: { api: AdminApi }) {
             : d
         );
       } else if (res.status === "SKIPPED") {
-        toast.info(res.hint ?? "No webhook configured — copy the report instead.", {
+        toast.info(res.hint ?? "No alert channel connected — connect WhatsApp webhook or Telegram in Settings, or copy the report.", {
           duration: 6000,
         });
       } else {
-        toast.error("The webhook bridge did not accept the report.");
+        toast.error("The alert channel did not accept the report.");
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not send the report.");
@@ -614,7 +614,7 @@ function DailyReportCard({ api }: { api: AdminApi }) {
               className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[linear-gradient(180deg,#DCB94F_0%,#C9A227_100%)] px-3.5 text-[12.5px] font-semibold text-white shadow-[0_4px_14px_rgba(201,162,39,0.35)] transition-all hover:brightness-[1.06] disabled:opacity-60"
             >
               {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-              Send to my WhatsApp
+              Send to my WhatsApp / Telegram
             </button>
           </div>
         </div>
