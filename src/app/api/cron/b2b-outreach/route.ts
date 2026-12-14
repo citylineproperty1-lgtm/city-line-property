@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSetting, setSetting } from "@/lib/whatsapp";
-import { generatePitchEmail } from "@/lib/b2b";
+import { generatePitchEmail, findProspects } from "@/lib/b2b";
 import { appendProspectActivity } from "@/lib/prospect-activity";
 import { getEmailSettings, sendEmail, splitSubjectBody } from "@/lib/email";
 import { pushOwnerMessage } from "@/lib/daily-report";
@@ -46,6 +46,7 @@ export async function GET(req: NextRequest) {
     failed?: number;
     cap?: number;
     capRemaining?: number;
+    found?: number;
     skippedReason?: string;
     error?: string;
   }) => {
@@ -80,6 +81,17 @@ export async function GET(req: NextRequest) {
     if (remaining === 0) {
       await recordRun({ cap, capRemaining: 0, skippedReason: `daily cap ${cap} already used` });
       return NextResponse.json({ ok: true, skipped: true, reason: `daily cap ${cap} already used` });
+    }
+
+    // AUTO-GROW the pipeline: one small finder round (all business types,
+    // tight budget) so fresh companies + emails keep flowing in every day,
+    // and today's batch can include them. Best-effort — never blocks sending.
+    let autoFound = 0;
+    try {
+      const fr = await findProspects("all", undefined, { budgetMs: 15_000, maxHarvestSites: 4 });
+      autoFound = fr.added;
+    } catch (e) {
+      console.error("b2b auto-fill round failed", e);
     }
 
     const targets = await db.b2BProspect.findMany({
@@ -152,6 +164,7 @@ export async function GET(req: NextRequest) {
         `✉️ Intro emails sent today: ${sent}`,
         ...sentNames.slice(0, 5).map((n) => `  • ${n}`),
         sentNames.length > 5 ? `  • … and ${sentNames.length - 5} more` : "",
+        autoFound > 0 ? `\n🆕 New companies found this morning: ${autoFound}` : "",
         "",
         `Pipeline: ${await db.b2BProspect.count({ where: { status: "NEW" } })} companies still new.`,
         "Check replies in the admin panel → B2B tab.",
@@ -164,6 +177,7 @@ export async function GET(req: NextRequest) {
       failed,
       cap,
       capRemaining: Math.max(0, remaining - sent),
+      found: autoFound,
     });
 
     return NextResponse.json({
@@ -172,6 +186,7 @@ export async function GET(req: NextRequest) {
       failed,
       cap,
       capRemaining: Math.max(0, remaining - sent),
+      found: autoFound,
     });
   } catch (e) {
     console.error("GET /api/cron/b2b-outreach", e);

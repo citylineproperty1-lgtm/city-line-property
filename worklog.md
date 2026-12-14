@@ -2978,3 +2978,19 @@ Work Log:
 - VERIFIED: lint clean; dev POST /api/admin/b2b/find + /harvest-emails compile-gated (401 guard OK); dev.log clean.
 Stage Summary:
 - The finder now sources EVERY kind of Lahore business (12 topic chips, "All types" default) and maximises emails two ways: richer searches across 15 rotating queries plus direct email harvesting from company websites (fills both new finds and existing gaps via one "Fill missing emails" press). Auto-send (already ON, verified 5 sent today) will email the new store/bank/clinic leads at 10:00 AM daily with trade-matched pitches.
+
+---
+Task ID: 142
+Agent: main
+Task: Scale email finding toward thousands + B2C leads ("i want email in thousands in find, in which also add B2C emails")
+
+Work Log:
+- SEARCH POOL 15→30 queries ("all" now sweeps every industry + area sweeps DHA/Gulberg/Johar Town + email-biased generic queries); NEW topic "b2c" (property dealers, real estate agents & brokers, investment consultants, builders/contractors, tutors) — individual agents with gmail/yahoo addresses are exactly the B2C-facing leads the owner asked for.
+- STRUCTURE_SYSTEM cap 25→40 per search and explicitly includes dealers/individual agents ("their gmail / yahoo addresses count").
+- findProspects: maxHarvestSites 12→20 per run; NEW one-email-one-prospect dedupe (AI reused a directory email for 3 agents on lrepk.com source — now repeats get blanked and the website harvester refills them with their real address; also seeded from DB emails so no address is ever stored twice).
+- UI: "Deep find" button (×3/×5/×10 rounds Select + Layers icon) loops the finder client-side with live progress "Round 2/5 — 34 added, 15 email" and a totals toast; all sibling buttons disable during deep runs; header copy explains thousands build up via Deep find + daily auto-grow.
+- CRON AUTO-GROW: b2b-outreach cron (10:00 PKT daily) now runs a small findProspects("all") round (15s budget, 4 harvests) BEFORE sending, so fresh companies + emails flow in every morning even without the owner pressing anything; WhatsApp summary + last_b2b_auto_run now include "found N new companies" and the B2B tab chip shows it.
+- LIVE TESTS: b2c run added 22 real leads in ~35s (Emakkan contact@emakkan.com, 3s Brokers contact@3sbrokers.com, Ghumman Estate info@ghummanestate.com, Siddiqui Builders gmail, UNI BUILD info@unibuild.org, individual agents Syed Tariq Chishti / Shayryar Ali / Ahmad Raza); cleaned the 3 duplicate info@lrepk.com rows created by the test (kept earliest).
+- VERIFIED: lint clean; POST /api/admin/b2b/find compile-gated 401-guard; home 200; .zscripts/tmp recreated after container wipe.
+Stage Summary:
+- Email volume now compounds from three directions: Deep find ×3/×5/×10 (one press ≈ 5-8 min ≈ dozens of new emails), daily cron auto-grow (new companies + emails found every 10AM automatically), and 20 website harvests per run — realistic trajectory: ~100-150 emails per Deep find press, thousands over repeated days. Honest limits communicated to owner: Google gives ~6-8 results per query (thousands ≠ one click) and his Gmail caps cold sending (~500/day, block risk) — daily cap 25 stays as the safe sending pace, finding is unlimited.

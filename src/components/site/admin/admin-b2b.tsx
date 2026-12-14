@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Globe,
   Inbox,
+  Layers,
   Loader2,
   Mail,
   MapPin,
@@ -111,6 +112,7 @@ const TOPICS = [
   { value: "all", label: "All types" },
   { value: "retail", label: "Stores & brands" },
   { value: "banks", label: "Banks & finance" },
+  { value: "b2c", label: "B2C & dealers" },
   { value: "it", label: "IT & software" },
   { value: "sales", label: "Sales & BPO" },
   { value: "food", label: "Restaurants" },
@@ -135,13 +137,16 @@ export function AdminB2B({ api }: { api: AdminApi }) {
   const [failed, setFailed] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
-  const [auto, setAuto] = useState<{ enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null } | null>(null);
+  const [auto, setAuto] = useState<{ enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; found?: number; skippedReason?: string } | null } | null>(null);
 
   // finder
   const [topic, setTopic] = useState<string>("all");
   const [customQuery, setCustomQuery] = useState("");
   const [finding, setFinding] = useState(false);
   const [harvestBusy, setHarvestBusy] = useState(false);
+  const [deepBusy, setDeepBusy] = useState(false);
+  const [deepRounds, setDeepRounds] = useState("5");
+  const [deepProgress, setDeepProgress] = useState<{ round: number; total: number; added: number; emails: number } | null>(null);
   const [lastFind, setLastFind] = useState<B2BFindResult | null>(null);
 
   // filters
@@ -178,7 +183,7 @@ export function AdminB2B({ api }: { api: AdminApi }) {
     const sp = new URLSearchParams();
     if (qd) sp.set("q", qd);
     if (statusFilter !== "ALL") sp.set("status", statusFilter);
-    api<{ prospects: B2BProspect[]; auto?: { enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null } }>(
+    api<{ prospects: B2BProspect[]; auto?: { enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; found?: number; skippedReason?: string } | null } }>(
       `/api/admin/b2b/prospects?${sp.toString()}`
     )
       .then((d) => {
@@ -227,6 +232,33 @@ export function AdminB2B({ api }: { api: AdminApi }) {
       if (!isAuthLoss(err)) toast.error(errorMessage(err));
     } finally {
       setFinding(false);
+    }
+  };
+
+  const runDeepFind = async (rounds: number) => {
+    setDeepBusy(true);
+    const acc = { added: 0, emails: 0 };
+    setDeepProgress({ round: 0, total: rounds, added: 0, emails: 0 });
+    try {
+      for (let i = 1; i <= rounds; i++) {
+        setDeepProgress({ round: i, total: rounds, added: acc.added, emails: acc.emails });
+        const r = await api<B2BFindResult>("/api/admin/b2b/find", {
+          method: "POST",
+          body: JSON.stringify({ topic, query: customQuery.trim() || undefined }),
+        });
+        acc.added += r.added;
+        acc.emails += r.emailsFound ?? 0;
+        setLastFind(r);
+        load();
+      }
+      toast.success(
+        `Deep find done: ${acc.added} new companies, ${acc.emails} with email. Run it again tomorrow for more.`
+      );
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setDeepBusy(false);
+      setDeepProgress(null);
     }
   };
 
@@ -404,16 +436,17 @@ export function AdminB2B({ api }: { api: AdminApi }) {
               </h2>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
                 The AI searches the web for every kind of Lahore business — stores, brands,
-                banks, clinics, schools, restaurants, showrooms, IT firms and more — and even
-                opens their websites to pull real email addresses. Review them, then send the
-                AI-written pitch from your Gmail — one click, a batch, or daily auto-send at
-                10:00 AM (Settings → Email automation). Press “Find companies” again to find more.
+                banks, B2C dealers & agents, clinics, schools, restaurants, showrooms, IT firms
+                and more — and even opens their websites to pull real email addresses. Use
+                <b className="font-semibold"> Deep find</b> for a big batch (runs the finder
+                several times in a row), press it again other days, and the daily 10:00 AM run
+                also finds new companies automatically — that is how the list grows to thousands.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 onClick={() => void runHarvest()}
-                disabled={harvestBusy || finding}
+                disabled={harvestBusy || finding || deepBusy}
                 variant="outline"
                 className="h-10 rounded-full border-border bg-card px-5 text-[13px] font-semibold"
               >
@@ -443,9 +476,40 @@ export function AdminB2B({ api }: { api: AdminApi }) {
                   </>
                 )}
               </Button>
+              <Select value={deepRounds} onValueChange={setDeepRounds}>
+                <SelectTrigger
+                  className="h-10 w-[70px] rounded-full border-border bg-card text-[13px]"
+                  aria-label="Deep find rounds"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="3">×3</SelectItem>
+                  <SelectItem value="5">×5</SelectItem>
+                  <SelectItem value="10">×10</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                onClick={() => void runDeepFind(Number(deepRounds))}
+                disabled={deepBusy || finding || harvestBusy}
+                variant="outline"
+                className="h-10 rounded-full border-border bg-card px-5 text-[13px] font-semibold"
+              >
+                {deepBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Round {deepProgress?.round ?? 0}/{deepProgress?.total ?? 0} —{" "}
+                    {deepProgress?.added ?? 0} added, {deepProgress?.emails ?? 0} email
+                  </>
+                ) : (
+                  <>
+                    <Layers className="h-4 w-4" /> Deep find ×{deepRounds}
+                  </>
+                )}
+              </Button>
               <Button
                 onClick={() => void runFind()}
-                disabled={finding}
+                disabled={finding || deepBusy}
                 className={cn("h-10 rounded-full px-5 text-[13px] font-semibold", BRAND_BTN)}
               >
                 {finding ? (
@@ -477,7 +541,11 @@ export function AdminB2B({ api }: { api: AdminApi }) {
                   {" "}
                   Last run {timeAgo(auto.lastRun.at)}
                   {typeof auto.lastRun.sent === "number"
-                    ? ` — sent ${auto.lastRun.sent}${auto.lastRun.failed ? `, failed ${auto.lastRun.failed}` : ""}.`
+                    ? ` — sent ${auto.lastRun.sent}${auto.lastRun.failed ? `, failed ${auto.lastRun.failed}` : ""}${
+                        typeof auto.lastRun.found === "number" && auto.lastRun.found > 0
+                          ? `, found ${auto.lastRun.found} new companies`
+                          : ""
+                      }.`
                     : auto.lastRun.skippedReason
                       ? ` — ${auto.lastRun.skippedReason}.`
                       : "."}

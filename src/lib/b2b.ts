@@ -46,6 +46,7 @@ export const TOPIC_LIST = [
   "all",
   "retail",
   "banks",
+  "b2c",
   "it",
   "sales",
   "food",
@@ -57,35 +58,63 @@ export const TOPIC_LIST = [
   "office",
 ] as const;
 
-/** Search templates per topic — each runs through web_search. */
+/** Search templates per topic — each runs through web_search. The "all"
+ * pool is deliberately large (30+): the finder runs inside a time budget and
+ * picks a random slice each run, so repeated presses / deep finds / daily
+ * cron auto-grow keep covering new queries and accumulating emails. */
 const SEARCH_SETS: Record<string, string[]> = {
   all: [
+    // email-biased generic sweeps
+    "Lahore companies info@ contact@ email address list",
+    "Lahore businesses official website contact us email",
+    "Lahore trade companies head office contact email",
     // IT
     "software houses in Lahore official website contact email",
+    "IT companies Gulberg Lahore contact email",
     // retail / brands
     "clothing brands Lahore head office contact email",
     "mobile and electronics stores Lahore contact email",
+    "furniture and home decor stores Lahore contact email",
     // banks & finance
     "banks Lahore head office contact email",
     "insurance companies Lahore office contact email",
     // food
     "restaurants cafes Lahore official website contact email",
+    "bakeries and catering companies Lahore contact email",
     // health
     "private hospitals and clinics Lahore contact email",
+    "dental clinics and diagnostic labs Lahore contact email",
     // education
     "private schools academies Lahore contact email",
+    "training institutes Lahore contact email",
     // auto
     "car showrooms and auto dealers Lahore contact email",
     // industry
     "textile exporters Lahore factory contact email",
+    "manufacturing companies Lahore contact email",
     // services
     "gyms and beauty salons Lahore contact email",
     "travel agencies and event managers Lahore contact email",
+    "advertising and printing companies Lahore contact email",
+    "security companies and courier services Lahore contact email",
     // sales
     "BPO call centers Lahore contact email",
-    // email-rich mixed queries
-    "Lahore companies info@ contact@ email address list",
-    "Lahore businesses official website contact us email",
+    // B2C-facing dealers & agents
+    "property dealers Lahore contact email",
+    "real estate agents Lahore contact email",
+    "construction companies and builders Lahore contact email",
+    // area sweeps
+    "companies DHA Lahore contact email",
+    "companies Gulberg Lahore contact email",
+    "companies Johar Town Lahore contact email",
+  ],
+  b2c: [
+    "property dealers in Lahore contact email",
+    "real estate agents Lahore contact email",
+    "real estate brokers Etihad Town Lahore contact",
+    "investment consultants Lahore contact email",
+    "home builders and contractors Lahore contact email",
+    "tutors and home academies Lahore contact email",
   ],
   retail: [
     "clothing brands and boutiques Lahore official website contact email",
@@ -142,7 +171,7 @@ const SEARCH_SETS: Record<string, string[]> = {
 
 const STRUCTURE_SYSTEM = `You extract business leads for City Line Property, a commercial real-estate agency in Lahore, Pakistan that rents out office floors, retail shops and showrooms.
 
-From the given web-search results, list REAL businesses located in or around Lahore, Pakistan that could rent commercial space — EVERY kind of business counts: IT & software firms, software houses, BPO / call centers, sales & marketing agencies, retail stores, clothing & fashion brands, mobile & electronics shops, jewellers, footwear brands, banks & insurance companies, leasing & finance firms, private hospitals, clinics, dental & diagnostic labs, pharmacies, private schools, academies & training institutes, restaurants, cafés & bakeries, car showrooms & auto dealers, spare-parts traders, textile & garment exporters, factories & manufacturers, wholesalers & traders, gyms & fitness studios, salons & beauty studios, event managers, travel agencies, real-estate agencies & builders, construction companies, law firms, advertising agencies. Up to 25 companies.
+From the given web-search results, list REAL businesses located in or around Lahore, Pakistan that could rent commercial space — EVERY kind of business counts: IT & software firms, software houses, BPO / call centers, sales & marketing agencies, retail stores, clothing & fashion brands, mobile & electronics shops, jewellers, footwear brands, banks & insurance companies, leasing & finance firms, private hospitals, clinics, dental & diagnostic labs, pharmacies, private schools, academies & training institutes, restaurants, cafés & bakeries, car showrooms & auto dealers, spare-parts traders, textile & garment exporters, factories & manufacturers, wholesalers & traders, gyms, salons & beauty studios, event managers, travel agencies, real-estate agencies, property dealers & individual real-estate agents (their gmail / yahoo addresses count), builders, construction companies, law firms, advertising agencies. Up to 40 companies.
 
 EXCLUDE completely: job boards, company directories / listing sites (rozee, olx, yellow pages...), news articles, universities, government bodies, NGOs, one-person freelancer profiles, and any business clearly NOT in the Lahore area.
 
@@ -427,7 +456,7 @@ export async function findProspects(
   opts?: { budgetMs?: number; maxHarvestSites?: number }
 ): Promise<FindResult> {
   const budgetMs = opts?.budgetMs ?? 40_000;
-  const maxHarvestSites = opts?.maxHarvestSites ?? 12;
+  const maxHarvestSites = opts?.maxHarvestSites ?? 20;
   const startedAt = Date.now();
   const deadline = startedAt + budgetMs;
 
@@ -458,11 +487,14 @@ export async function findProspects(
 
   // Dedupe against the database (tiny dataset — compare in JS).
   const existing = await db.b2BProspect.findMany({
-    select: { companyName: true, website: true },
+    select: { companyName: true, website: true, email: true },
   });
   const nameSet = new Set(existing.map((r) => normName(r.companyName)));
   const hostSet = new Set(
     existing.map((r) => hostOf(r.website)).filter(Boolean) as string[]
+  );
+  const usedEmails = new Set(
+    existing.map((r) => r.email.trim().toLowerCase()).filter(Boolean) as string[]
   );
 
   const fresh: FoundProspect[] = [];
@@ -479,6 +511,17 @@ export async function findProspects(
     if (key) nameSet.add(key); // also dedupe within this batch
     if (host) hostSet.add(host);
     fresh.push(f);
+  }
+
+  // One email = one prospect: the AI sometimes reuses a directory email for
+  // several agents from the same source page — blank the repeats (the
+  // website harvester below can still fill them with the real address).
+  for (const f of fresh) {
+    const ek = f.email.trim().toLowerCase();
+    if (ek) {
+      if (usedEmails.has(ek)) f.email = "";
+      else usedEmails.add(ek);
+    }
   }
 
   // "Find maximum emails" — open the websites of fresh prospects that came
