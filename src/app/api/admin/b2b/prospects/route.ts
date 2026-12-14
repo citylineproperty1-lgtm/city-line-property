@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { guardAdmin } from "@/lib/auth";
+import { getSetting } from "@/lib/whatsapp";
 import { parseProspectActivities } from "@/lib/prospect-activity";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +44,22 @@ export async function GET(req: NextRequest) {
       take: 300,
     });
 
+    // Auto-send state for the header chip (enabled + last cron outcome).
+    const [autoEnabled, lastRunRaw] = await Promise.all([
+      getSetting("b2b_auto_enabled"),
+      getSetting("last_b2b_auto_run"),
+    ]);
+    let lastRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null = null;
+    if (lastRunRaw) {
+      try {
+        lastRun = JSON.parse(lastRunRaw) as typeof lastRun;
+      } catch {
+        lastRun = null;
+      }
+    }
+
     return NextResponse.json({
+      auto: { enabled: autoEnabled === "on", lastRun },
       prospects: rows.map((r) => ({
         ...r,
         createdAt: r.createdAt.toISOString(),

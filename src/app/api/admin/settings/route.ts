@@ -31,6 +31,8 @@ const ALLOWED = [
   "wa_phone_number_id",
   "wa_alerts_to",
   "wa_template_name",
+  // diagnostic: last auto-send cron outcome (JSON, written by the cron itself)
+  "last_b2b_auto_run",
   ...AREA_MAP_KEYS,
 ];
 

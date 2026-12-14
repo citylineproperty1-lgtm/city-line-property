@@ -2944,3 +2944,18 @@ Work Log:
 - VERIFIED: lint clean; temp script .zscripts/tmp/wa-cloud-check.ts vs REAL graph.facebook.com — fake token → code 190 + friendly guidance in BOTH free-form and template modes, nothing persisted (configured:false); dev home 200, wa-cloud-test 401-guarded, dev.log clean.
 Stage Summary:
 - WhatsApp-only alert stack, owner's choice: official Meta Cloud API card guides him once (~15 min) to a free test number + token; afterwards leads, daily 7AM report and B2B summaries land on his WhatsApp with zero ban risk, and one utility template later the 7AM cron is fully unattended. CallMeBot and Telegram remain as optional fallbacks but are no longer the focus.
+
+---
+Task ID: 140
+Agent: main
+Task: "no autoemail is sended today or in a previous day" — root cause + fix + first real batch
+
+Work Log:
+- ROOT CAUSE (live DB): b2b_auto_enabled = "off" — the EmailCard auto-send Switch only persisted on the separate "Save email settings" press; the owner toggled it and left, so the 10AM PKT cron skipped every day with reason "auto-send is off" (silent from his side). SMTP creds were fine (verified AUTH OK in Task 137); 11 prospects, 5 with emails, 0 ever sent → nothing new in his Gmail.
+- FIX 1 (UX): auto-send Switch now saves IMMEDIATELY on toggle (PUT b2b_auto_enabled + toast "Auto-send is ON — next run 10:00 AM Pakistan time"); reverts on error. No more silent off.
+- FIX 2 (visibility): cron route now persists last_b2b_auto_run JSON {at, sent, failed, cap, capRemaining, skippedReason} on EVERY path (skips included, incl. new "no NEW companies with an email left" skip when targets empty). last_b2b_auto_run added to settings ALLOWED (GET round-trip); B2B tab header shows a green/grey chip "Auto-send is ON — every day 10:00 AM Pakistan time · Last run <timeAgo> — sent N / — <skippedReason>"; EmailCard shows the same line under the switch.
+- ACTION: flipped b2b_auto_enabled=on via temp script + fired sendTestEmail() to citylineproperty1@gmail.com (owner now HAS a test email in his inbox) + triggered one real cron batch: 5/5 emails SENT from his Gmail (NDS Technologies, IT Genesis, Contour Software + Wizmen Systems, Bit Technologies), prospects now EMAILED with lastEmailedAt, capRemaining 20. cap=25 unchanged.
+- Sandbox note: dev server had restarted with the polluted boot DATABASE_URL (file:) — 500s on DB routes; killed stale PIDs and restarted via `env -u DATABASE_URL -u DIRECT_URL bash .zscripts/dev.sh` (rule re-confirmed). Production unaffected (report snapshot written today proves live DB fine).
+- VERIFIED: lint clean; dev home+health 200 after clean restart; cron GET on dev returned {ok:true,sent:5,failed:0,cap:25,capRemaining:20}; diag confirms DB state; .zscripts/tmp wiped again by container cleanup — recreated diag/enable-auto scripts there (gitignored).
+Stage Summary:
+- The owner's complaint is resolved at three levels: the switch can no longer silently stay off (saves on toggle), the panel now SHOWS the auto-send state and last-run outcome on both the B2B tab and Settings, and the first real batch of 5 pitch emails has already gone out from his Gmail today — plus a test email he can see right now.

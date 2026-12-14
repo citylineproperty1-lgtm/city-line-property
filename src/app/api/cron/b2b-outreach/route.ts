@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { getSetting } from "@/lib/whatsapp";
+import { getSetting, setSetting } from "@/lib/whatsapp";
 import { generatePitchEmail } from "@/lib/b2b";
 import { appendProspectActivity } from "@/lib/prospect-activity";
 import { getEmailSettings, sendEmail, splitSubjectBody } from "@/lib/email";
@@ -40,6 +40,22 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  /** Persist the outcome so the panel can show "last run" to the owner. */
+  const recordRun = async (run: {
+    sent?: number;
+    failed?: number;
+    cap?: number;
+    capRemaining?: number;
+    skippedReason?: string;
+    error?: string;
+  }) => {
+    try {
+      await setSetting("last_b2b_auto_run", JSON.stringify({ at: new Date().toISOString(), ...run }));
+    } catch (e) {
+      console.error("could not persist last_b2b_auto_run", e);
+    }
+  };
+
   try {
     const [auto, capSetting, smtp] = await Promise.all([
       getSetting("b2b_auto_enabled"),
@@ -48,9 +64,11 @@ export async function GET(req: NextRequest) {
     ]);
 
     if (auto !== "on") {
+      await recordRun({ skippedReason: "auto-send is off (Settings)" });
       return NextResponse.json({ ok: true, skipped: true, reason: "auto-send is off (Settings)" });
     }
     if (!smtp.configured) {
+      await recordRun({ skippedReason: "SMTP not configured (Settings)" });
       return NextResponse.json({ ok: true, skipped: true, reason: "SMTP not configured (Settings)" });
     }
 
@@ -60,6 +78,7 @@ export async function GET(req: NextRequest) {
     });
     const remaining = Math.max(0, cap - sentToday);
     if (remaining === 0) {
+      await recordRun({ cap, capRemaining: 0, skippedReason: `daily cap ${cap} already used` });
       return NextResponse.json({ ok: true, skipped: true, reason: `daily cap ${cap} already used` });
     }
 
@@ -68,6 +87,15 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: "asc" },
       take: remaining,
     });
+
+    if (targets.length === 0) {
+      await recordRun({ cap, capRemaining: remaining, skippedReason: "no NEW companies with an email left" });
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        reason: "no NEW companies with an email left",
+      });
+    }
 
     let sent = 0;
     let failed = 0;
@@ -130,6 +158,13 @@ export async function GET(req: NextRequest) {
       ].filter(Boolean);
       await pushOwnerMessage(lines.join("\n"), "b2b_outreach");
     }
+
+    await recordRun({
+      sent,
+      failed,
+      cap,
+      capRemaining: Math.max(0, remaining - sent),
+    });
 
     return NextResponse.json({
       ok: true,

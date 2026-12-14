@@ -44,6 +44,7 @@ import {
   errorMessage,
   fadeUp,
   isAuthLoss,
+  timeAgo,
 } from "./admin-shared";
 
 interface Settings {
@@ -59,6 +60,7 @@ interface Settings {
   smtp_from_name: string;
   b2b_daily_cap: string;
   b2b_auto_enabled: string;
+  last_b2b_auto_run: string;
   wa_phone_number_id: string;
   wa_alerts_to: string;
   wa_template_name: string;
@@ -77,6 +79,7 @@ const EMPTY_SETTINGS: Settings = {
   smtp_from_name: "",
   b2b_daily_cap: "",
   b2b_auto_enabled: "",
+  last_b2b_auto_run: "",
   wa_phone_number_id: "",
   wa_alerts_to: "",
   wa_template_name: "",
@@ -819,6 +822,30 @@ function EmailCard({
     }
   };
 
+  // The auto-send switch saves IMMEDIATELY on toggle (no Save press needed) —
+  // the owner once toggled it and left, so the cron kept skipping silently.
+  const toggleAuto = async (v: boolean) => {
+    setAuto(v);
+    try {
+      await api("/api/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ b2b_auto_enabled: v ? "on" : "off" }),
+      });
+      toast.success(v ? "Auto-send is ON — next run 10:00 AM Pakistan time" : "Auto-send is OFF");
+      onSaved();
+    } catch (err) {
+      setAuto(!v);
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    }
+  };
+
+  let lastAutoRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null = null;
+  try {
+    lastAutoRun = settings.last_b2b_auto_run ? (JSON.parse(settings.last_b2b_auto_run) as typeof lastAutoRun) : null;
+  } catch {
+    lastAutoRun = null;
+  }
+
   return (
     <motion.section {...fadeUp} transition={{ ...fadeUp.transition, delay: 0.03 }}>
       <AdminCard>
@@ -920,10 +947,20 @@ function EmailCard({
               <p className="mt-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
                 AI writes and emails the oldest NEW companies until the daily limit. You get a WhatsApp summary.
               </p>
+              {lastAutoRun?.at && (
+                <p className="mt-1 text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400">
+                  Last run {timeAgo(lastAutoRun.at)}
+                  {typeof lastAutoRun.sent === "number"
+                    ? ` — sent ${lastAutoRun.sent}${lastAutoRun.failed ? `, failed ${lastAutoRun.failed}` : ""}.`
+                    : lastAutoRun.skippedReason
+                      ? ` — ${lastAutoRun.skippedReason}.`
+                      : "."}
+                </p>
+              )}
             </div>
             <Switch
               checked={auto}
-              onCheckedChange={(v) => setAuto(v)}
+              onCheckedChange={(v) => void toggleAuto(v)}
               aria-label="Toggle daily auto-send"
             />
           </div>

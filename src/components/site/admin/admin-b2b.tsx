@@ -126,6 +126,7 @@ export function AdminB2B({ api }: { api: AdminApi }) {
   const [failed, setFailed] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [auto, setAuto] = useState<{ enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null } | null>(null);
 
   // finder
   const [topic, setTopic] = useState<"it" | "sales" | "office">("it");
@@ -167,10 +168,13 @@ export function AdminB2B({ api }: { api: AdminApi }) {
     const sp = new URLSearchParams();
     if (qd) sp.set("q", qd);
     if (statusFilter !== "ALL") sp.set("status", statusFilter);
-    api<{ prospects: B2BProspect[] }>(`/api/admin/b2b/prospects?${sp.toString()}`)
+    api<{ prospects: B2BProspect[]; auto?: { enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null } }>(
+      `/api/admin/b2b/prospects?${sp.toString()}`
+    )
       .then((d) => {
         if (alive) {
           setProspects(d.prospects);
+          setAuto(d.auto ?? null);
           setFailed(null);
         }
       })
@@ -404,6 +408,31 @@ export function AdminB2B({ api }: { api: AdminApi }) {
               </Button>
             </div>
           </div>
+
+          {auto && (
+            <p
+              className={`mt-3 rounded-xl px-3.5 py-2 text-[12px] font-medium ${
+                auto.enabled
+                  ? "bg-[#34C759]/10 text-[#1E8E3E] dark:text-[#4ADE80]"
+                  : "bg-muted text-neutral-500 dark:text-neutral-400"
+              }`}
+            >
+              {auto.enabled
+                ? "Auto-send is ON — every day 10:00 AM Pakistan time."
+                : "Auto-send is OFF — turn it on in Settings → Email automation."}
+              {auto.lastRun?.at && (
+                <>
+                  {" "}
+                  Last run {timeAgo(auto.lastRun.at)}
+                  {typeof auto.lastRun.sent === "number"
+                    ? ` — sent ${auto.lastRun.sent}${auto.lastRun.failed ? `, failed ${auto.lastRun.failed}` : ""}.`
+                    : auto.lastRun.skippedReason
+                      ? ` — ${auto.lastRun.skippedReason}.`
+                      : "."}
+                </>
+              )}
+            </p>
+          )}
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Segmented
