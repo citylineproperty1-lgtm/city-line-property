@@ -253,8 +253,19 @@ export interface B2BFindResult {
   found: number;
   added: number;
   duplicates: number;
+  /** New rows that carry an email (from search snippets + website harvest). */
+  emailsFound?: number;
+  /** Emails recovered by opening company websites during this run. */
+  harvestFilled?: number;
   prospects: { id: string; companyName: string; status: string }[];
   query: string[];
+}
+
+/** POST /api/admin/b2b/harvest-emails — fill missing emails from websites. */
+export interface B2BHarvestResult {
+  checked: number;
+  filled: number;
+  updates: { id: string; companyName: string; email: string }[];
 }
 
 /** Daily CRM report (Phase 3) — GET /api/admin/reports/daily. */

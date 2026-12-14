@@ -1,19 +1,23 @@
 import { db } from "@/lib/db";
 import ZAI from "z-ai-web-dev-sdk";
 import { DEFAULT_ENV_MODEL, ensureZaiConfig, isEnvConfigured } from "@/lib/zai-config";
-import { BUSINESS } from "@/lib/business";
 import { appendProspectActivity } from "@/lib/prospect-activity";
 
 /**
- * Phase 2 — B2B finder (floor leasing to IT / software / sales companies).
+ * Phase 2 — B2B finder (leasing commercial floors, shops and showrooms to
+ * businesses of EVERY kind: IT firms, stores & brands, banks, clinics,
+ * schools, restaurants, showrooms, exporters, gyms, services...).
  *
  * Pipeline: web search (z-ai SDK `web_search` function) → LLM structuring
  * (results → clean company cards, job boards/directories/news excluded) →
+ * email harvesting straight from company websites (info@ / contact@ …) →
  * de-duplicated persistence in the B2BProspect table → per-prospect AI pitch
- * email the admin sends via mailto / copy.
+ * email the admin sends via SMTP.
  *
- * Everything runs through the same ZAI bootstrap as the lead follow-up agent,
- * so it works in the sandbox (config file) and on Vercel (ZAI_* env vars).
+ * "Find maximum emails": every finder run uses a TIME BUDGET and rotates
+ * through a large query pool (shuffled each run), plus fetches each new
+ * company's website (homepage → /contact → /about) and extracts real email
+ * addresses with regex. Press "Find companies" again to cover more queries.
  */
 
 export interface FoundProspect {
@@ -31,12 +35,68 @@ export interface FindResult {
   found: number; // raw companies the AI extracted
   added: number; // new rows inserted (dedupe against DB)
   duplicates: number; // already in the database
+  emailsFound: number; // new rows that carry an email (search + harvest)
+  harvestFilled: number; // emails recovered from company websites this run
   prospects: { id: string; companyName: string; status: string }[];
   query: string[];
 }
 
+/** Topic keys the finder API accepts. */
+export const TOPIC_LIST = [
+  "all",
+  "retail",
+  "banks",
+  "it",
+  "sales",
+  "food",
+  "health",
+  "education",
+  "auto",
+  "industry",
+  "services",
+  "office",
+] as const;
+
 /** Search templates per topic — each runs through web_search. */
 const SEARCH_SETS: Record<string, string[]> = {
+  all: [
+    // IT
+    "software houses in Lahore official website contact email",
+    // retail / brands
+    "clothing brands Lahore head office contact email",
+    "mobile and electronics stores Lahore contact email",
+    // banks & finance
+    "banks Lahore head office contact email",
+    "insurance companies Lahore office contact email",
+    // food
+    "restaurants cafes Lahore official website contact email",
+    // health
+    "private hospitals and clinics Lahore contact email",
+    // education
+    "private schools academies Lahore contact email",
+    // auto
+    "car showrooms and auto dealers Lahore contact email",
+    // industry
+    "textile exporters Lahore factory contact email",
+    // services
+    "gyms and beauty salons Lahore contact email",
+    "travel agencies and event managers Lahore contact email",
+    // sales
+    "BPO call centers Lahore contact email",
+    // email-rich mixed queries
+    "Lahore companies info@ contact@ email address list",
+    "Lahore businesses official website contact us email",
+  ],
+  retail: [
+    "clothing brands and boutiques Lahore official website contact email",
+    "mobile shops electronics stores Lahore contact email",
+    "jewellery footwear brands Lahore head office email",
+  ],
+  banks: [
+    "banks in Lahore head office branch contact email",
+    "insurance and leasing companies Lahore contact email",
+    "exchange companies and microfinance banks Lahore contact",
+  ],
   it: [
     "IT software companies in Lahore head office contact",
     "software houses in Lahore official website contact email",
@@ -45,29 +105,58 @@ const SEARCH_SETS: Record<string, string[]> = {
     "call centers BPO companies in Lahore head office contact",
     "sales and marketing companies in Lahore office contact",
   ],
+  food: [
+    "restaurants and cafes in Lahore official website contact email",
+    "bakeries and fast food chains Lahore contact email",
+    "catering companies Lahore contact email",
+  ],
+  health: [
+    "private hospitals Lahore official website contact email",
+    "dental clinics and diagnostic labs Lahore contact email",
+    "pharmacies and medical stores chains Lahore contact email",
+  ],
+  education: [
+    "private schools Lahore official website contact email",
+    "academies and tuition centers Lahore contact email",
+    "training institutes Lahore contact email",
+  ],
+  auto: [
+    "car showrooms Lahore official website contact email",
+    "auto dealers and spare parts traders Lahore contact email",
+  ],
+  industry: [
+    "textile exporters in Lahore contact email",
+    "factories and manufacturers Lahore contact email",
+    "wholesalers and traders Lahore contact email",
+  ],
+  services: [
+    "gyms and fitness centers Lahore contact email",
+    "beauty salons Lahore contact email",
+    "event management and travel agencies Lahore contact email",
+  ],
   office: [
     "companies looking for office space for rent in Lahore",
     "companies shifting to new office Lahore commercial",
   ],
 };
 
-const STRUCTURE_SYSTEM = `You extract company leads for a commercial real-estate agency in Lahore, Pakistan (City Line Property) that rents out office floors.
+const STRUCTURE_SYSTEM = `You extract business leads for City Line Property, a commercial real-estate agency in Lahore, Pakistan that rents out office floors, retail shops and showrooms.
 
-From the given web-search results, list REAL companies located in or around Lahore, Pakistan that could plausibly rent office space: IT & software firms, software houses, BPO / call centers, sales & marketing agencies, exporters, trading firms, private clinics-groups, academies. 10 to 16 companies maximum.
+From the given web-search results, list REAL businesses located in or around Lahore, Pakistan that could rent commercial space — EVERY kind of business counts: IT & software firms, software houses, BPO / call centers, sales & marketing agencies, retail stores, clothing & fashion brands, mobile & electronics shops, jewellers, footwear brands, banks & insurance companies, leasing & finance firms, private hospitals, clinics, dental & diagnostic labs, pharmacies, private schools, academies & training institutes, restaurants, cafés & bakeries, car showrooms & auto dealers, spare-parts traders, textile & garment exporters, factories & manufacturers, wholesalers & traders, gyms & fitness studios, salons & beauty studios, event managers, travel agencies, real-estate agencies & builders, construction companies, law firms, advertising agencies. Up to 25 companies.
 
-EXCLUDE completely: job boards, company directories / listing sites (rozee, olx, yellow pages...), news articles, universities, government bodies, NGOs, hospitals, schools, one-person freelancer profiles, and any company clearly NOT in the Lahore area.
+EXCLUDE completely: job boards, company directories / listing sites (rozee, olx, yellow pages...), news articles, universities, government bodies, NGOs, one-person freelancer profiles, and any business clearly NOT in the Lahore area.
 
-For every company output exactly these fields:
+For every business output exactly these fields:
 - companyName: legal/brand name
-- industry: short, e.g. "IT & software", "BPO / call center", "sales & marketing"
+- industry: short, e.g. "IT & software", "clothing brand", "bank", "restaurant", "car showroom", "textile exporter"
 - website: their own domain if it appears (https://...), else ""
-- email: ONLY if a company email appears in the snippets (never invent, never guess patterns), else ""
+- email: extract EVERY real email address that appears in the snippets for this business (info@, contact@, sales@, gmail addresses — any real one). Prefer the most general one (info@ or contact@ over careers@). NEVER invent, never guess patterns. If none appears, "".
 - phone: ONLY if it appears in the snippets, else ""
 - address: area/street if it appears, else ""
-- size: headcount hint ONLY if it appears (e.g. "50-200 staff"), else ""
-- sourceUrl: the search-result URL where you found the company
+- size: headcount or branch hint ONLY if it appears (e.g. "50-200 staff"), else ""
+- sourceUrl: the search-result URL where you found the business
 
-Rules: never invent emails, phones or websites. Empty string is better than a guess. Companies already seen earlier in the conversation must be listed only once.
+Rules: never invent emails, phones or websites. Empty string is better than a guess. Businesses already seen earlier in the conversation must be listed only once.
 
 Return ONLY a JSON array — no prose, no code fences.`;
 
@@ -77,6 +166,20 @@ function stripFences(text: string): string {
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+}
+
+/**
+ * The AI sometimes returns several emails joined by commas/spaces; the email
+ * column holds ONE address, so keep the first real-looking one.
+ */
+function firstEmail(raw: string): string {
+  const m = raw.match(EMAIL_RE);
+  if (!m || !m[0]) return "";
+  let e = m[0].toLowerCase().replace(/[.,;:!?)]+$/, "");
+  if (e.length < 6 || e.length > 80) return "";
+  if (BAD_FILE_EXT.test(e)) return "";
+  if (JUNK_EMAIL_PARTS.some((w) => e.includes(w))) return "";
+  return e;
 }
 
 async function runSearch(query: string): Promise<
@@ -146,7 +249,7 @@ async function structureResults(
       companyName: name,
       industry: String(o.industry ?? "").trim().slice(0, 80),
       website: String(o.website ?? "").trim().slice(0, 200),
-      email: String(o.email ?? "").trim().slice(0, 160),
+      email: firstEmail(String(o.email ?? "")),
       phone: String(o.phone ?? "").trim().slice(0, 40),
       address: String(o.address ?? "").trim().slice(0, 200),
       size: String(o.size ?? "").trim().slice(0, 60),
@@ -156,10 +259,38 @@ async function structureResults(
   return out;
 }
 
+/* ------------------------------------------------------------------ */
+/* Email harvesting — pull real emails straight from company websites  */
+/* ------------------------------------------------------------------ */
+
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const BAD_FILE_EXT = /\.(png|jpe?g|gif|webp|svg|css|js|pdf|woff2?)$/i;
+const JUNK_EMAIL_PARTS = [
+  "example.com",
+  "yourdomain",
+  "domain.com",
+  "email.com",
+  "mail.ma",
+  "sentry",
+  "wixpress",
+  "schema.org",
+  "godaddy",
+  "sitelock",
+  "cloudflare",
+  "recaptcha",
+  "squarespace",
+  "localhost",
+  "no-reply",
+  "noreply",
+  "u00",
+];
+
 /** Website host for dedupe ("" when no site). */
 function hostOf(website: string): string {
   try {
-    return new URL(website).hostname.replace(/^www\./, "").toLowerCase();
+    return new URL(website.startsWith("http") ? website : `https://${website}`)
+      .hostname.replace(/^www\./, "")
+      .toLowerCase();
   } catch {
     return "";
   }
@@ -169,18 +300,148 @@ function normName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function extractEmails(html: string): string[] {
+  const found = new Set<string>();
+  const text = html.slice(0, 3_000_000);
+  for (const m of text.matchAll(EMAIL_RE)) {
+    let e = m[0].toLowerCase().replace(/[.,;:!?)]+$/, "");
+    if (e.length < 6 || e.length > 80) continue;
+    if (BAD_FILE_EXT.test(e)) continue;
+    if (JUNK_EMAIL_PARTS.some((w) => e.includes(w))) continue;
+    // Must carry a plausible domain part.
+    const domain = e.split("@")[1] ?? "";
+    if (!domain.includes(".")) continue;
+    found.add(e);
+  }
+  return [...found];
+}
+
+const PREFERRED_LOCALS = new Set([
+  "info",
+  "contact",
+  "hello",
+  "sales",
+  "office",
+  "admin",
+  "support",
+  "marketing",
+  "booking",
+  "bookings",
+  "enquiry",
+  "inquiry",
+  "care",
+  "customercare",
+  "media",
+  "pr",
+]);
+
+function scoreEmail(e: string, host: string): number {
+  const [local, domain] = e.split("@");
+  let s = 0;
+  if (host && domain.endsWith(host)) s += 40;
+  else if (/(gmail|yahoo|hotmail|outlook|live)\./.test(domain)) s += 10;
+  else s += 20;
+  if (PREFERRED_LOCALS.has(local)) s += 15;
+  if (/^(careers|hr|jobs|cv)/.test(local)) s += 3;
+  return s;
+}
+
+async function fetchPage(url: string, timeoutMs: number): Promise<string | null> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      redirect: "follow",
+      headers: {
+        "user-agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const ct = res.headers.get("content-type") ?? "";
+    if (ct && !ct.includes("html") && !ct.includes("text") && !ct.includes("json")) return null;
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > 3_000_000) return null; // ignore mega pages
+    return new TextDecoder("utf-8", { fatal: false }).decode(buf);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Run the finder: web searches + AI structuring + DB dedupe + insert.
+ * Open a company website (homepage → /contact → /contact-us → /about) and
+ * return the best email found, or "" when none. Own-domain info@/contact@
+ * style addresses win.
+ */
+export async function harvestEmailFromSite(website: string): Promise<string> {
+  const base = website.startsWith("http") ? website : `https://${website}`;
+  const root = base.replace(/\/+$/, "");
+  const host = hostOf(root);
+  const pages = [root, `${root}/contact`, `${root}/contact-us`, `${root}/about`, `${root}/about-us`];
+  let best = "";
+  let bestScore = -1;
+  for (let i = 0; i < pages.length; i++) {
+    // A preferred own-domain address on the homepage is good enough.
+    if (bestScore >= 55) break;
+    // Extra pages only make sense while nothing strong was found.
+    if (i > 0 && bestScore >= 40) break;
+    const html = await fetchPage(pages[i], i === 0 ? 9000 : 6500);
+    if (!html) continue;
+    for (const e of extractEmails(html)) {
+      const s = scoreEmail(e, host);
+      if (s > bestScore) {
+        bestScore = s;
+        best = e;
+      }
+    }
+  }
+  return best;
+}
+
+/* ------------------------------------------------------------------ */
+/* Finder run                                                          */
+/* ------------------------------------------------------------------ */
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/**
+ * Run the finder: web searches + AI structuring + website email harvesting +
+ * DB dedupe + insert. Runs inside a soft TIME BUDGET (default 40s) so the
+ * HTTP route always answers; each run covers part of the query pool (shuffled
+ * for "all"), so pressing "Find companies" again finds more.
  * `query` overrides the built-in topic searches (owner can steer).
  */
-export async function findProspects(topic = "it", queryOverride?: string): Promise<FindResult> {
+export async function findProspects(
+  topic = "all",
+  queryOverride?: string,
+  opts?: { budgetMs?: number; maxHarvestSites?: number }
+): Promise<FindResult> {
+  const budgetMs = opts?.budgetMs ?? 40_000;
+  const maxHarvestSites = opts?.maxHarvestSites ?? 12;
+  const startedAt = Date.now();
+  const deadline = startedAt + budgetMs;
+
   const queries = queryOverride
     ? [queryOverride, `${queryOverride} Lahore contact`]
-    : (SEARCH_SETS[topic] ?? SEARCH_SETS.it);
+    : shuffle(SEARCH_SETS[topic] ?? SEARCH_SETS.all);
 
   const collected: FoundProspect[] = [];
   const seenGlobal = new Set<string>();
+  const usedQueries: string[] = [];
+
   for (const q of queries) {
+    if (usedQueries.length > 0 && Date.now() > deadline - 8_000) break; // keep tail room
+    usedQueries.push(q);
     try {
       const results = await runSearch(q);
       const found = await structureResults(q, results);
@@ -220,8 +481,33 @@ export async function findProspects(topic = "it", queryOverride?: string): Promi
     fresh.push(f);
   }
 
+  // "Find maximum emails" — open the websites of fresh prospects that came
+  // back without an email and pull one straight from their pages.
+  let harvestFilled = 0;
+  const needHarvest = fresh.filter((f) => !f.email && f.website);
+  for (const f of needHarvest.slice(0, maxHarvestSites)) {
+    if (Date.now() > deadline - 4_000) break; // leave room for the inserts
+    try {
+      const e = await harvestEmailFromSite(f.website);
+      if (e) {
+        f.email = e.slice(0, 160);
+        harvestFilled++;
+      }
+    } catch (e) {
+      console.error("b2b email harvest failed", f.website, e);
+    }
+  }
+
   if (fresh.length === 0) {
-    return { found: collected.length, added: 0, duplicates, prospects: [], query: queries };
+    return {
+      found: collected.length,
+      added: 0,
+      duplicates,
+      emailsFound: 0,
+      harvestFilled: 0,
+      prospects: [],
+      query: usedQueries,
+    };
   }
 
   const rows = await db.b2BProspect.createManyAndReturn({
@@ -235,7 +521,7 @@ export async function findProspects(topic = "it", queryOverride?: string): Promi
       size: f.size,
       city: "Lahore",
       sourceUrl: f.sourceUrl,
-      sourceQuery: queries.join(" | ").slice(0, 300),
+      sourceQuery: usedQueries.join(" | ").slice(0, 300),
     })),
     select: { id: true, companyName: true, status: true },
   });
@@ -244,9 +530,50 @@ export async function findProspects(topic = "it", queryOverride?: string): Promi
     found: collected.length,
     added: rows.length,
     duplicates,
+    emailsFound: fresh.filter((f) => f.email).length,
+    harvestFilled,
     prospects: rows,
-    query: queries,
+    query: usedQueries,
   };
+}
+
+/**
+ * "Fill missing emails" — harvest emails from the websites of prospects that
+ * are already in the pipeline but have no email. Time-boxed; returns what it
+ * filled so the panel can toast the owner.
+ */
+export async function harvestMissingEmails(
+  limit = 14,
+  budgetMs = 40_000
+): Promise<{
+  checked: number;
+  filled: number;
+  updates: { id: string; companyName: string; email: string }[];
+}> {
+  const deadline = Date.now() + budgetMs;
+  const targets = await db.b2BProspect.findMany({
+    where: { email: "", website: { not: "" } },
+    orderBy: { createdAt: "asc" },
+    take: limit,
+  });
+
+  const updates: { id: string; companyName: string; email: string }[] = [];
+  for (const p of targets) {
+    if (updates.length > 0 && Date.now() > deadline - 3_000) break;
+    try {
+      const e = await harvestEmailFromSite(p.website);
+      if (!e) continue;
+      await db.b2BProspect.update({ where: { id: p.id }, data: { email: e } });
+      await appendProspectActivity(p.id, {
+        type: "found",
+        detail: `Email found on their website: ${e}`,
+      });
+      updates.push({ id: p.id, companyName: p.companyName, email: e });
+    } catch (e) {
+      console.error("harvestMissingEmails failed", p.companyName, e);
+    }
+  }
+  return { checked: targets.length, filled: updates.length, updates };
 }
 
 /** Activity entry types for B2BProspect timelines. */
@@ -260,13 +587,13 @@ export type ProspectActivityType =
 
 const PITCH_SYSTEM = `You write short B2B emails for City Line Property, a real estate agency in Etihad Town Phase 1, Lahore, Pakistan (office: 151-C Etihad Town Phase 1; phone/WhatsApp 0309 4499940; second line 0321 8422109; website citylineproperty.com.pk; open Mon-Sun 10AM-8PM; email citylineproperty1@gmail.com).
 
-The agency leases COMMERCIAL FLOORS / OFFICE SPACE to companies (IT, software, BPO, call centers, sales & marketing firms) in Etihad Town Phase 1 and nearby main-road commercial buildings in Lahore.
+The agency leases COMMERCIAL FLOORS, OFFICE UNITS and RETAIL SHOPS / SHOWROOMS to businesses of every kind in Etihad Town Phase 1 and nearby main-road commercial buildings in Lahore: IT firms, BPOs, sales offices, retail stores and fashion brands (shop / showroom), banks (branch or office), clinics, schools and academies, restaurants and cafes, car showrooms, exporters' sales offices and more.
 
-Write ONE email to the company given by the user. STRICT RULES:
+Write ONE email to the business given by the user. STRICT RULES:
 1. First line exactly: Subject: <concise subject>
 2. Then one blank line, then the body (plain text, under 160 words).
-3. Personalize: address the company by name, reference their industry (and team size when known — bigger teams get the "whole floor" angle, smaller teams "shared/flexible floor plates").
-4. Offer: we lease out commercial floors and office units in Etihad Town Phase 1 and nearby commercial buildings; tell us your team size and budget and we will shortlist 2-3 verified options within 24 hours; site visits any day 10AM-8PM.
+3. Personalize: address the business by name, reference their trade, and match the offer to their kind — retail stores and brands get the "main-road shop / showroom" angle, banks and bigger firms get the "whole floor" angle, clinics get clinic units, restaurants get a commercial unit with frontage, IT and offices get office floors, everything else gets flexible commercial space.
+4. Offer: we lease out commercial floors, offices, shops and showrooms in Etihad Town Phase 1 and nearby commercial buildings; tell us your space need and budget and we will shortlist 2-3 verified options within 24 hours; site visits any day 10AM-8PM.
 5. NEVER invent specific buildings, prices, floor numbers or square footage. Generic sizes ("1,000-5,000 sqft options") are fine; specific numbers are not.
 6. End with: warm regards, City Line Property, phone 0309 4499940 (call / WhatsApp), citylineproperty.com.pk.
 7. Tone: professional Pakistani business English, direct, no hype words, no emoji, no markdown.
@@ -321,7 +648,7 @@ export async function generatePitchEmail(
 
   // Normalise the subject line and split for mailto links.
   const m = text.match(/^subject\s*:\s*(.+)$/im);
-  let subject = m?.[1]?.trim() ?? `Office space in Etihad Town Phase 1 — for ${prospect.companyName}`;
+  let subject = m?.[1]?.trim() ?? `Commercial space in Etihad Town Phase 1 — for ${prospect.companyName}`;
   if (m) text = (text.slice(0, m.index ?? 0) + text.slice((m.index ?? 0) + m[0].length)).trim();
   const body = text;
 

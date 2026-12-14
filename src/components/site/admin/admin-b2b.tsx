@@ -54,7 +54,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import type { B2BProspect, B2BFindResult } from "@/lib/types";
+import type { B2BProspect, B2BFindResult, B2BHarvestResult } from "@/lib/types";
 import {
   AdminApi,
   AdminCard,
@@ -108,9 +108,18 @@ const PROSPECT_META: Record<string, { label: string; chip: string; dot: string }
 const STATUS_ORDER = ["NEW", "EMAILED", "REPLIED", "INTERESTED", "MEETING", "NOT_INTERESTED", "CLOSED"] as const;
 
 const TOPICS = [
-  { value: "it" as const, label: "IT & software" },
-  { value: "sales" as const, label: "Sales & BPO" },
-  { value: "office" as const, label: "Office seekers" },
+  { value: "all", label: "All types" },
+  { value: "retail", label: "Stores & brands" },
+  { value: "banks", label: "Banks & finance" },
+  { value: "it", label: "IT & software" },
+  { value: "sales", label: "Sales & BPO" },
+  { value: "food", label: "Restaurants" },
+  { value: "health", label: "Clinics & hospitals" },
+  { value: "education", label: "Schools & academies" },
+  { value: "auto", label: "Showrooms & dealers" },
+  { value: "industry", label: "Factories & exporters" },
+  { value: "services", label: "Gyms & services" },
+  { value: "office", label: "Office seekers" },
 ];
 
 /** Build a mailto: link from the drafted pitch ("Subject: ...\n\n<body>"). */
@@ -129,9 +138,10 @@ export function AdminB2B({ api }: { api: AdminApi }) {
   const [auto, setAuto] = useState<{ enabled: boolean; lastRun: { at?: string; sent?: number; failed?: number; skippedReason?: string } | null } | null>(null);
 
   // finder
-  const [topic, setTopic] = useState<"it" | "sales" | "office">("it");
+  const [topic, setTopic] = useState<string>("all");
   const [customQuery, setCustomQuery] = useState("");
   const [finding, setFinding] = useState(false);
+  const [harvestBusy, setHarvestBusy] = useState(false);
   const [lastFind, setLastFind] = useState<B2BFindResult | null>(null);
 
   // filters
@@ -217,6 +227,31 @@ export function AdminB2B({ api }: { api: AdminApi }) {
       if (!isAuthLoss(err)) toast.error(errorMessage(err));
     } finally {
       setFinding(false);
+    }
+  };
+
+  const runHarvest = async () => {
+    setHarvestBusy(true);
+    try {
+      const r = await api<B2BHarvestResult>("/api/admin/b2b/harvest-emails", {
+        method: "POST",
+      });
+      if (r.filled > 0) {
+        toast.success(
+          `Found ${r.filled} new email${r.filled === 1 ? "" : "s"} on company websites.`
+        );
+        load();
+      } else if (r.checked === 0) {
+        toast.info("No company is missing an email right now.");
+      } else {
+        toast.info(
+          `Checked ${r.checked} websites — no emails found there. Press Find companies for new leads.`
+        );
+      }
+    } catch (err) {
+      if (!isAuthLoss(err)) toast.error(errorMessage(err));
+    } finally {
+      setHarvestBusy(false);
     }
   };
 
@@ -365,16 +400,33 @@ export function AdminB2B({ api }: { api: AdminApi }) {
             <div className="max-w-xl">
               <h2 className="flex items-center gap-2 text-[15.5px] font-semibold text-neutral-900 dark:text-neutral-100">
                 <Briefcase className="h-4.5 w-4.5 text-primary" />
-                B2B Finder — companies for floor leasing
+                B2B Finder — all kinds of businesses
               </h2>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-                The AI searches the web for Lahore companies (IT, software, BPO, sales firms),
-                filters out job boards and directories, and builds your pipeline. Review them,
-                then send the AI-written pitch from your Gmail — one click, a batch, or daily
-                auto-send at 10:00 AM (Settings → Email automation).
+                The AI searches the web for every kind of Lahore business — stores, brands,
+                banks, clinics, schools, restaurants, showrooms, IT firms and more — and even
+                opens their websites to pull real email addresses. Review them, then send the
+                AI-written pitch from your Gmail — one click, a batch, or daily auto-send at
+                10:00 AM (Settings → Email automation). Press “Find companies” again to find more.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={() => void runHarvest()}
+                disabled={harvestBusy || finding}
+                variant="outline"
+                className="h-10 rounded-full border-border bg-card px-5 text-[13px] font-semibold"
+              >
+                {harvestBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Opening websites…
+                  </>
+                ) : (
+                  <>
+                    <Mail className="h-4 w-4" /> Fill missing emails
+                  </>
+                )}
+              </Button>
               <Button
                 onClick={() => void send([], 5)}
                 disabled={batchBusy || smtpConfigured === false}
@@ -452,8 +504,14 @@ export function AdminB2B({ api }: { api: AdminApi }) {
 
           {lastFind && (
             <p className="mt-3 rounded-xl bg-accent px-3.5 py-2 text-[12px] font-medium text-accent-foreground">
-              Last run: {lastFind.found} companies found · {lastFind.added} added ·{" "}
-              {lastFind.duplicates} already in your list.
+              Last run: {lastFind.found} companies found · {lastFind.added} added
+              {typeof lastFind.emailsFound === "number"
+                ? ` · ${lastFind.emailsFound} with email`
+                : ""}
+              {typeof lastFind.harvestFilled === "number" && lastFind.harvestFilled > 0
+                ? ` (+${lastFind.harvestFilled} pulled from their websites)`
+                : ""}
+              {" "}· {lastFind.duplicates} already in your list.
             </p>
           )}
         </AdminCard>
