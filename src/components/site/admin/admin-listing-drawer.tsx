@@ -193,7 +193,9 @@ export function AdminListingDrawer({
   const [amenityDraft, setAmenityDraft] = useState("");
   const [urlDraft, setUrlDraft] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [tourUploading, setTourUploading] = useState(false);
+  const [tourProgress, setTourProgress] = useState<{ done: number; total: number } | null>(null);
   const [tourUrlDraft, setTourUrlDraft] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const tourFileRef = useRef<HTMLInputElement>(null);
@@ -230,29 +232,48 @@ export function AdminListingDrawer({
     setUrlDraft("");
   };
 
-  const uploadFile = async (rawFile: File) => {
+  /** Upload ONE OR MANY photos at once. Sequential so the server watermark
+   * pipeline is never overloaded; each finished photo joins the list
+   * immediately (functional form update — a batch never loses earlier
+   * results). A failing photo does not stop the rest; a summary is shown. */
+  const uploadFiles = async (rawFiles: File[]) => {
+    const files = rawFiles.filter((f) => f instanceof File && f.size > 0);
+    if (files.length === 0) return;
     setUploading(true);
     setError(null);
-    try {
-      const file = await shrinkForUpload(rawFile);
-      const fd = new FormData();
-      fd.append("file", file);
-      const d = await api<{ path: string }>("/api/admin/upload", { method: "POST", body: fd });
-      set("images", [...form.images, d.path]);
-    } catch (err) {
-      if (!isAuthLoss(err)) {
-        const msg = errorMessage(err);
-        // Vercel answers 413 (payload too large) with a non-JSON body when a
-        // photo slips past the browser pre-shrink — make that readable.
-        setError(
-          /\(413\)|too large|payload/i.test(msg)
-            ? "Photo is too large to upload. Please try a smaller photo."
-            : msg
-        );
+    setUploadProgress({ done: 0, total: files.length });
+    let ok = 0;
+    let failed = 0;
+    let tooLarge = false;
+    for (const rawFile of files) {
+      try {
+        const file = await shrinkForUpload(rawFile);
+        const fd = new FormData();
+        fd.append("file", file);
+        const d = await api<{ path: string }>("/api/admin/upload", { method: "POST", body: fd });
+        setForm((f) => ({ ...f, images: [...f.images, d.path] }));
+        ok++;
+      } catch (err) {
+        failed++;
+        if (!isAuthLoss(err)) {
+          const msg = errorMessage(err);
+          // Vercel answers 413 (payload too large) with a non-JSON body when a
+          // photo slips past the browser pre-shrink — make that readable.
+          if (/\(413\)|too large|payload/i.test(msg)) tooLarge = true;
+        }
+      } finally {
+        setUploadProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
       }
-    } finally {
-      setUploading(false);
-      if (fileRef.current) fileRef.current.value = "";
+    }
+    setUploading(false);
+    setUploadProgress(null);
+    if (fileRef.current) fileRef.current.value = "";
+    if (failed > 0) {
+      setError(
+        tooLarge
+          ? `${failed} photo${failed === 1 ? " is" : "s are"} too large to upload. The other${ok === 1 ? " photo was" : " photos were"} added.`
+          : `${failed} photo${failed === 1 ? "" : "s"} could not be uploaded. The other${ok === 1 ? " photo was" : " photos were"} added.`
+      );
     }
   };
 
@@ -264,34 +285,50 @@ export function AdminListingDrawer({
 
   /* ---- 3D tour (360°) scenes ---- */
 
-  /** Upload a real 360° panorama for this listing's tour. Panoramas keep
-   * more pixels than photos (4096 long edge) and skip the watermark — a
-   * diagonal mark would stretch across the whole sphere (server kind=tour). */
-  const uploadTourFile = async (rawFile: File) => {
+  /** Upload one or many 360° panoramas for this listing's tour. Panoramas
+   * keep more pixels than photos (4096 long edge) and skip the watermark —
+   * a diagonal mark would stretch across the whole sphere (server kind=tour).
+   * Same batch rules as photos: sequential, incremental add, summary. */
+  const uploadTourFiles = async (rawFiles: File[]) => {
+    const files = rawFiles.filter((f) => f instanceof File && f.size > 0);
+    if (files.length === 0) return;
     setTourUploading(true);
     setError(null);
-    try {
-      const file = await shrinkForUpload(rawFile, 4096);
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("kind", "tour");
-      const d = await api<{ path: string }>("/api/admin/upload", { method: "POST", body: fd });
-      setForm((f) => ({
-        ...f,
-        tourScenes: [...(f.tourScenes ?? []), { src: d.path, label: "" }],
-      }));
-    } catch (err) {
-      if (!isAuthLoss(err)) {
-        const msg = errorMessage(err);
-        setError(
-          /\(413\)|too large|payload/i.test(msg)
-            ? "Photo is too large to upload. Please try a smaller photo."
-            : msg
-        );
+    setTourProgress({ done: 0, total: files.length });
+    let ok = 0;
+    let failed = 0;
+    let tooLarge = false;
+    for (const rawFile of files) {
+      try {
+        const file = await shrinkForUpload(rawFile, 4096);
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("kind", "tour");
+        const d = await api<{ path: string }>("/api/admin/upload", { method: "POST", body: fd });
+        setForm((f) => ({
+          ...f,
+          tourScenes: [...(f.tourScenes ?? []), { src: d.path, label: "" }],
+        }));
+        ok++;
+      } catch (err) {
+        failed++;
+        if (!isAuthLoss(err)) {
+          const msg = errorMessage(err);
+          if (/\(413\)|too large|payload/i.test(msg)) tooLarge = true;
+        }
+      } finally {
+        setTourProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
       }
-    } finally {
-      setTourUploading(false);
-      if (tourFileRef.current) tourFileRef.current.value = "";
+    }
+    setTourUploading(false);
+    setTourProgress(null);
+    if (tourFileRef.current) tourFileRef.current.value = "";
+    if (failed > 0) {
+      setError(
+        tooLarge
+          ? `${failed} 360° photo${failed === 1 ? " is" : "s are"} too large to upload. The other${ok === 1 ? " photo was" : " photos were"} added.`
+          : `${failed} 360° photo${failed === 1 ? "" : "s"} could not be uploaded. The other${ok === 1 ? " photo was" : " photos were"} added.`
+      );
     }
   };
 
@@ -842,10 +879,11 @@ export function AdminListingDrawer({
                 ref={fileRef}
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/avif"
+                multiple
                 className="hidden"
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void uploadFile(f);
+                  const files = Array.from(e.target.files ?? []);
+                  if (files.length > 0) void uploadFiles(files);
                 }}
               />
               <Button
@@ -857,17 +895,21 @@ export function AdminListingDrawer({
               >
                 {uploading ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Uploading…
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {uploadProgress && uploadProgress.total > 1
+                      ? `Uploading ${Math.min(uploadProgress.done + 1, uploadProgress.total)}/${uploadProgress.total}…`
+                      : "Uploading…"}
                   </>
                 ) : (
                   <>
-                    <Upload className="h-4 w-4" /> Upload file
+                    <Upload className="h-4 w-4" /> Upload photos
                   </>
                 )}
               </Button>
             </div>
             <p className="text-[11px] text-neutral-400 dark:text-neutral-500">
-              JPG · PNG · WebP · AVIF, up to 4 MB. Uploaded files are stored securely on our server.
+              JPG · PNG · WebP · AVIF. Select many photos at once — they upload
+              one after another and join the list automatically. First photo = cover.
             </p>
           </div>
 
@@ -897,7 +939,10 @@ export function AdminListingDrawer({
                 >
                   {tourUploading ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> Uploading…
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {tourProgress && tourProgress.total > 1
+                        ? `Uploading ${Math.min(tourProgress.done + 1, tourProgress.total)}/${tourProgress.total}…`
+                        : "Uploading…"}
                     </>
                   ) : (
                     <>
@@ -984,11 +1029,14 @@ export function AdminListingDrawer({
                   >
                     {tourUploading ? (
                       <>
-                        <Loader2 className="h-4 w-4 animate-spin" /> Uploading…
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        {tourProgress && tourProgress.total > 1
+                          ? `Uploading ${Math.min(tourProgress.done + 1, tourProgress.total)}/${tourProgress.total}…`
+                          : "Uploading…"}
                       </>
                     ) : (
                       <>
-                        <Upload className="h-4 w-4" /> Upload file
+                        <Upload className="h-4 w-4" /> Upload 360° photos
                       </>
                     )}
                   </Button>
@@ -1015,10 +1063,11 @@ export function AdminListingDrawer({
               ref={tourFileRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
+              multiple
               className="hidden"
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadTourFile(f);
+                const files = Array.from(e.target.files ?? []);
+                if (files.length > 0) void uploadTourFiles(files);
               }}
             />
           </div>

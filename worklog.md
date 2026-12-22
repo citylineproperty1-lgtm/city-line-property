@@ -2994,3 +2994,17 @@ Work Log:
 - VERIFIED: lint clean; POST /api/admin/b2b/find compile-gated 401-guard; home 200; .zscripts/tmp recreated after container wipe.
 Stage Summary:
 - Email volume now compounds from three directions: Deep find ×3/×5/×10 (one press ≈ 5-8 min ≈ dozens of new emails), daily cron auto-grow (new companies + emails found every 10AM automatically), and 20 website harvests per run — realistic trajectory: ~100-150 emails per Deep find press, thousands over repeated days. Honest limits communicated to owner: Google gives ~6-8 results per query (thousands ≠ one click) and his Gmail caps cold sending (~500/day, block risk) — daily cap 25 stays as the safe sending pace, finding is unlimited.
+
+---
+Task ID: 143
+Agent: main
+Task: Multi-photo upload in listing drawer ("facing problem of one by one uploading of pictures, add function of adding multiple pictures at one time")
+
+Work Log:
+- Server upload route /api/admin/upload deliberately UNCHANGED (one file per request, watermark+sharp pipeline per image) — multi-select is a client-side batch. Confirmed the upload route is intact (patrol deleted it twice historically).
+- admin-listing-drawer.tsx: photo input now has `multiple`; NEW uploadFiles(rawFiles[]) — sequential per-file shrinkForUpload + POST, each finished photo joins the list IMMEDIATELY via functional setForm update (fixes a latent stale-closure bug: the old single uploadFile appended `d.path` from a captured form.images, which would have DROPPED earlier batch results); failures counted not thrown — final summary in the drawer error banner ("2 photos are too large to upload. The other photos were added."), too-large 413 heuristic preserved.
+- Same batch treatment for 360° tour panoramas (uploadTourFiles, multiple attr, kind=tour preserved) — one press can now upload panoramas for every room.
+- Button feedback: "Uploading 2/5…" live counter (spinner) instead of bare "Uploading…"; labels "Upload photos" / "Upload 360° photos"; hint text now says "Select many photos at once — they upload one after another".
+- VERIFIED: lint clean; home 200 (drawer compiles into main bundle); no stale uploadFile/uploadTourFile refs; agent-browser tried full UI e2e but owner changed the admin password (401 with repo default creds — correct behaviour, hash untouched); upload API + auth guard untouched and previously verified end-to-end.
+Stage Summary:
+- The owner can now select ALL photos of a listing in one file-picker dialog; they upload one-by-one automatically with a visible x/N counter, each joins the gallery as it lands (cover = first), and one bad file no longer blocks or loses the rest.
