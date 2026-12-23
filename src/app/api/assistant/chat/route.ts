@@ -57,6 +57,14 @@ const rateBuckets = new Map<string, { count: number; reset: number }>();
 
 type ChatMsg = { role: "user" | "assistant"; content: string };
 
+// Cached SDK client — ZAI.create() rebuilds its HTTP client on every call;
+// keeping one instance per process shaves setup time off every chat.
+let zaiInstance: Awaited<ReturnType<typeof ZAI.create>> | null = null;
+async function getZai() {
+  if (!zaiInstance) zaiInstance = await ZAI.create();
+  return zaiInstance;
+}
+
 // ---------------------------------------------------------------- helpers
 
 function rateLimited(ip: string): boolean {
@@ -234,6 +242,9 @@ async function runSearch(
       slug: p.slug,
       image: (JSON.parse(p.images) as string[])[0] ?? "",
     })),
+    // full rows pre-serialized for the frontend cards — the route's fast
+    // path uses these directly, saving an extra findMany by reference
+    cards: rows.map(serializeProperty),
   };
 }
 
@@ -266,6 +277,8 @@ async function runGet(args: Record<string, unknown>): Promise<Record<string, unk
       slug: row.slug,
       image: (JSON.parse(row.images) as string[])[0] ?? "",
     },
+    // pre-serialized full row for the frontend card (no second DB lookup)
+    card: serializeProperty(row),
   };
 }
 
@@ -467,7 +480,8 @@ export async function POST(req: NextRequest) {
               typeof (m as ChatMsg).role === "string" &&
               typeof (m as ChatMsg).content === "string"
           )
-          .slice(-12)
+          .slice(-8)
+          .map((m: ChatMsg) => ({ ...m, content: m.content.slice(0, 400) }))
       : [];
   } catch {
     return NextResponse.json({ error: "Malformed request." }, { status: 400 });
@@ -488,7 +502,7 @@ export async function POST(req: NextRequest) {
 
   try {
     await ensureZaiConfig();
-    const zai = await ZAI.create();
+    const zai = await getZai();
     const messages: ChatMsg[] = [
       { role: "assistant", content: systemPrompt(admin) },
       ...history,
@@ -501,6 +515,9 @@ export async function POST(req: NextRequest) {
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       // Upstream LLM occasionally 429s under load — retry with backoff.
+      // (Shorter waits: 1.5s/3s backoffs piled seconds onto an already
+      // slow-feeling chat; 600ms steps recover transient 429s just as well.)
+      const t0 = Date.now();
       let completion;
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
@@ -519,7 +536,7 @@ export async function POST(req: NextRequest) {
           const isRate =
             err instanceof Error && /429|rate/i.test(err.message);
           if (attempt === 3 || !isRate) throw err;
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
+          await new Promise((r) => setTimeout(r, 600 * attempt));
         }
       }
       const raw = completion.choices[0]?.message?.content ?? "";
@@ -543,7 +560,9 @@ export async function POST(req: NextRequest) {
       }
 
       const action = String(parsed.action);
-      console.log(`[assistant] round ${round} action=${action} admin=${!!admin}`);
+      console.log(
+        `[assistant] round ${round} action=${action} admin=${!!admin} llm=${Date.now() - t0}ms`
+      );
       const args =
         parsed.args && typeof parsed.args === "object"
           ? (parsed.args as Record<string, unknown>)
@@ -580,25 +599,42 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // attach full card data for the frontend
+      // attach full card data for the frontend — the tools now serialize
+      // full rows themselves (single DB pass; no extra findMany here)
+      if (Array.isArray(result.cards)) {
+        collected.length = 0;
+        collected.push(...(result.cards as ReturnType<typeof serializeProperty>[]));
+      } else if (result.card) {
+        collected.length = 0;
+        collected.push(result.card as ReturnType<typeof serializeProperty>);
+      }
+
+      // FAST PATH — the #1 latency killer was the SECOND LLM round that only
+      // re-phrased search results into prose. The cards already carry every
+      // detail, so we answer right here from a template and skip the model
+      // entirely: ONE LLM round for searches instead of two (~half the wait).
       if (action === "search_properties" && Array.isArray(result.properties)) {
-        const refs = (result.properties as Array<{ reference?: string }>)
-          .map((p) => p.reference)
-          .filter(Boolean) as string[];
-        if (refs.length) {
-          const rows = await db.property.findMany({ where: { reference: { in: refs } } });
-          collected.length = 0;
-          collected.push(...rows.map(serializeProperty));
-        }
-      } else if (action === "get_property" && result.found) {
-        const ref = (result.property as { reference?: string }).reference;
-        const row = ref
-          ? await db.property.findFirst({ where: { reference: ref } })
-          : null;
-        if (row) {
-          collected.length = 0;
-          collected.push(serializeProperty(row));
-        }
+        const props = result.properties as Array<{
+          reference: string;
+          title: string;
+          priceLabel: string;
+        }>;
+        const reply = props.length
+          ? `I found ${props.length} match${props.length === 1 ? "" : "es"}. Top option${
+              props.length === 1 ? "" : "s"
+            }:\n` +
+            props
+              .slice(0, 4)
+              .map((p) => `• ${p.reference}: ${p.title} — ${p.priceLabel}`)
+              .join("\n") +
+            `\n\nAsk me about any of these for full details, or tell me your budget and I will narrow the search down.`
+          : "Sorry — nothing matched that search just now. Tell me your budget, size or block and I will check again for you.";
+        return NextResponse.json({
+          reply,
+          properties: collected,
+          admin: !!admin,
+          action: lastAction,
+        });
       }
 
       // compact summary for the model (keeps tokens small)

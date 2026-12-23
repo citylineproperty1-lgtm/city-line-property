@@ -3008,3 +3008,19 @@ Work Log:
 - VERIFIED: lint clean; home 200 (drawer compiles into main bundle); no stale uploadFile/uploadTourFile refs; agent-browser tried full UI e2e but owner changed the admin password (401 with repo default creds — correct behaviour, hash untouched); upload API + auth guard untouched and previously verified end-to-end.
 Stage Summary:
 - The owner can now select ALL photos of a listing in one file-picker dialog; they upload one-by-one automatically with a visible x/N counter, each joins the gallery as it lands (cover = first), and one bad file no longer blocks or loses the rest.
+
+---
+Task ID: 144
+Agent: main
+Task: Speed up the website chat agent ("the chat agent that is in our website that is slow, can you improve its in providing the answer")
+
+Work Log:
+- Diagnosis: every listing search cost TWO full LLM round-trips (round 1 picks search_properties, round 2 ONLY re-phrased the tool results into prose) + two redundant DB queries (cards re-fetched by reference after the search already held the rows) + ZAI.create() rebuilt its client per request + up to 4.5s of 429-retry backoff (1.5s/3s) + 12 messages of history inflating the prompt.
+- FAST PATH (the big one): after a successful search_properties the route now answers from a server-side template (match count + "• CLP-117: title — price" lines, or a friendly no-match line asking for budget/size) and SKIPS the second LLM call entirely — searches now cost ONE LLM round (~half the wall time). get_property / add / remove flows keep the model round because they need contextual answers, error explanation and confirmation-token handling.
+- runSearch/runGet now return pre-serialized card data (serializeProperty inside the tool, single DB pass) — removed the post-action findMany-by-reference / findFirst card lookups in the route.
+- ZAI client cached at module scope (one instance per process); 429 backoff steps 1500ms→600ms; client history trimmed 12→8 messages with a 400-char cap per message (fewer input tokens → faster first token).
+- Observability: per-round timing log "[assistant] round N action=X llm=Yms" to verify the speedup on live.
+- Widget untouched (animated typing dots already there); JSON response contract unchanged.
+- VERIFIED: lint clean; dev POST /api/assistant/chat compile-gated (400 malformed-body = route compiled); home 200; dev.log clean.
+Stage Summary:
+- A typical "show me plots in Etihad Phase 1" now runs one AI round instead of two — roughly half the previous wait, same listing cards, clean summary text. Direct answers and admin add/remove flows keep identical behaviour but feel snappier (cached client, shorter backoff, smaller prompt).
