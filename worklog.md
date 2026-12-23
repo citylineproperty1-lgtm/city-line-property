@@ -3026,3 +3026,24 @@ Work Log:
 - VERIFIED: lint clean; dev POST /api/assistant/chat compile-gated (400 malformed-body = route compiled); home 200; dev.log clean.
 Stage Summary:
 - Three speed layers now: (1) instant path — references, quantified searches, business facts and greetings answer in well under a second with zero AI cost; (2) search fast path — remaining searches run ONE LLM round instead of two (~half the old wait); (3) general snappiness — cached SDK client, shorter 429 backoff, 8-message/400-char history. Mutations and conversational answers keep the full model quality.
+
+---
+Task ID: 144c
+Agent: main
+Task: Chat agent phase 3 — stream replies word-by-word (owner follow-up: answers still felt slow on conversational questions)
+
+Work Log:
+- Root cause of the remaining wait: conversational messages must wait for the FULL JSON answer to generate (6-9s of visible typing dots) before anything renders. Perception fix = streaming.
+- Route (/api/assistant/chat) rewritten to NDJSON streaming: {"type":"delta","text":...} events forward the reply text the moment the model emits it; {"type":"final",...} is the authoritative close and CARRIES THE OLD JSON FIELDS (reply/properties/admin/action) so a cached old widget parsing res.json() still works. Error responses (429/400/500) remain application/json.
+- llmRound(): one streamed model round via SDK stream:true — sandbox gateway returns the ReadableStream AS the completion (not .body) — reader detection handles both + plain JSON fallback (no deltas = same UX as before). SSE parser handles data: lines, [DONE], partial chunks; 429 retry (600ms steps) kept around the create call.
+- Progressive text extraction: state machine over the accumulated raw JSON — only emits deltas after "action":"reply" is seen in the stream (tool-call JSON never leaks), decodes the "text" string-literal prefix with full escape handling (\" \\ \n \uXXXX; incomplete tail escapes wait for the next chunk). Final event always authoritative — widget replaces the draft with it.
+- max_tokens 700 cap (env-config/public-API mode only — sandbox gateway untouched) bounds runaway generations; prose passthrough now refuses raw strings starting with "{" so a truncated JSON stream can never be shown to a visitor.
+- FAST-PATH search template + offline-brain degradation also deliver through the stream (finish() helper closes every exit path incl. the catch block — visitors get a streamed fallback instead of a 500 dead end).
+- Widget send(): reads the NDJSON body stream (getReader + TextDecoder, split on \n, tail-buffer safe), paints a live draft bubble (streamText state, blinking cursor) while deltas flow, dots only until the first delta, then final bubble + cards. Legacy branch preserved for non-OK / application/json responses (429 rate-limit text unchanged). Voice flow unaffected (same send pipeline).
+- COMPAT: old widget + new server both work (final event = legacy fields); new widget + old server both work (JSON branch). No API contract break.
+- TESTED dev: instant "commission" → single final line; conversational → 40+ timed deltas over ~2.5s then final; search under sandbox DB outage → streamed apology (error path exercised); malformed body → JSON 400 (widget legacy branch verified live in browser console flow).
+- TESTED live (after deploy): health sha 8f8fad113f070ff17f3ba8d7d17ffcc5e82a9168 = commit 8f8fad1; live instant path sub-second; live conversational deltas timed streaming (first words ~1.5-2s, final ~5.5s) — visitor starts READING in ~1-2s instead of staring at dots for 6-9s.
+- Agent-browser UI verification: cookie banner + <nextjs-portal> dev overlay removed; panel opened via aria-label; instant reply rendered in chat; conversational reply rendered end-to-end; dev.log shows instant 26ms / streamed round 1173ms.
+- Patrol: src/app/api/admin/upload/route.ts confirmed present after deploy.
+Stage Summary:
+- Answers now START appearing in ~1-2s (first words stream in) instead of 6-9s of silence; searches/facts stay sub-second; worst-case paths (mutations, confirmations, degradation) unchanged in behaviour, now streamed too. No cost change (same model, same round count), pure latency + perception win.
