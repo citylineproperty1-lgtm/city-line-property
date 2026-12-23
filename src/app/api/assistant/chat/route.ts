@@ -9,7 +9,7 @@ import {
   isEnvConfigured,
   isZaiConfigured,
 } from "@/lib/zai-config";
-import { fallbackAnswer } from "@/lib/assistant-fallback";
+import { fallbackAnswer, type FallbackResult } from "@/lib/assistant-fallback";
 import ZAI from "z-ai-web-dev-sdk";
 
 export const runtime = "nodejs";
@@ -455,6 +455,95 @@ Rules:
 - For listings found, mention reference codes like CLP-117 and prices in Lac/Crore.`;
 }
 
+// ---------------------------------------------------------------- instant
+
+/**
+ * INSTANT PATH — zero-LLM answers for high-confidence messages. The free-tier
+ * model needs 6-9s per round, so anything answerable with certainty (listing
+ * references, quantified searches, business facts, greetings) goes straight
+ * to the DB / templates — sub-second replies. Ambiguous or conversational
+ * messages return null and keep the full model path.
+ *
+ * Order matters:
+ *  1. mutations / confirmation tokens → null (admin flows are LLM-only: the
+ *     model extracts fields and runs the single-use token handshake)
+ *  2. "CLP-117" → listing details + card
+ *  3. quantified search (marla/kanal/sqft/money/beds, or rent-sale + noun)
+ *  4. business facts (commission/phone/timings/address) → template
+ *  5. bare category phrases ("do you have houses?") → search
+ *  6. greetings / help → template
+ *  7. anything else → null (LLM)
+ */
+async function instantAnswer(message: string): Promise<FallbackResult | null> {
+  const m = message.toLowerCase().trim();
+  if (!m) return null;
+
+  // 1) mutations — never instant. NOTE: removal confirmations arrive as
+  //    "YES RM-4F7K"; a token in the message MUST reach the model or the
+  //    single-use handshake breaks. Bare "yes"/"ok" are also left to the
+  //    model — mid-conversation they answer a pending question, and the
+  //    offline greeting would derail the flow.
+  const mutVerb = /\b(add|create|post|remove|delete|del|sell|advertise)\b/.test(m);
+  const mutNoun =
+    /\b(listing|listings|property|properties|plot|house|file|flat|apartment|hall)\b/.test(m);
+  const hasRef = /\bclp[- ]?\d+\b/.test(m);
+  if (
+    /\brm-[a-z0-9]{3,8}\b/.test(m) ||
+    (mutVerb && mutNoun) ||
+    (/\b(remove|delete|del)\b/.test(m) && hasRef) ||
+    /\blist\s+(my|a|an|the|this|new)\b/.test(m)
+  ) {
+    return null;
+  }
+
+  // 2) listing reference → full details + card
+  if (hasRef) return fallbackAnswer(message);
+
+  // 3) quantified search intent — concrete size / budget / beds, or an
+  //    explicit rent/sale/buy verb next to a property noun
+  const quantified =
+    /\b\d+(?:\.\d+)?\s*(?:marla|kanal)\b/.test(m) ||
+    /\b\d{3,5}\s*(?:sq\.?\s*ft|sqft|square\s*feet)\b/.test(m) ||
+    /\b\d+(?:\.\d+)?\s*(?:crore|crores|cr|lac|lacs|lakh|lakhs)\b/.test(m) ||
+    /\b\d{1,2}\s*-?\s*(?:bed|beds|bedroom|bedrooms|bhk)\b/.test(m) ||
+    (/\b(?:rent|rental|to\s*let|sale|buy|purchase)\b/.test(m) &&
+      /\b(?:plots?|houses?|homes?|flats?|apartments?|halls?|studios?|shops?|showrooms?|commercial|residential)\b/.test(
+        m
+      ));
+  if (quantified) return fallbackAnswer(message);
+
+  // 4) business facts — only reached without concrete listing signals, so
+  //    "cost of a 5 marla plot" searched above while "commission?" lands here
+  if (
+    /(commission|charge|fee|cost|%|percent|phone|contact|number|whatsapp|call|talk|address|location|office|where|visit|hours?|timing|open|close|working)/.test(
+      m
+    )
+  ) {
+    return fallbackAnswer(message);
+  }
+
+  // 5) bare category phrases — "do you have houses?", "show latest listings"
+  if (
+    /\b(?:plots?|houses?|homes?|flats?|apartments?|halls?|studios?|shops?|showrooms?|listings?|properties?|commercial|residential)\b/.test(
+      m
+    )
+  ) {
+    return fallbackAnswer(message);
+  }
+
+  // 6) greetings / help / stray keystrokes
+  if (
+    /^(hi+|hello|hey|aoa|assalam[o\s-]*alaikum|salam|thanks|thank you)\b/.test(m) ||
+    m.length <= 2 ||
+    /(help|what can you|kya kar|options|commands)/.test(m)
+  ) {
+    return fallbackAnswer(message);
+  }
+
+  // 7) conversational / ambiguous — give it to the model
+  return null;
+}
+
 // ---------------------------------------------------------------- route
 
 export async function POST(req: NextRequest) {
@@ -498,6 +587,24 @@ export async function POST(req: NextRequest) {
   if (!(await isZaiConfigured())) {
     const fb = await fallbackAnswer(message);
     return NextResponse.json({ reply: fb.reply, properties: fb.properties, admin: !!admin, action: fb.action });
+  }
+
+  // INSTANT PATH — sub-second answers for high-confidence messages. Any
+  // failure here degrades silently to the full model path below.
+  let instant: FallbackResult | null = null;
+  try {
+    instant = await instantAnswer(message);
+  } catch (e) {
+    console.error("assistant instant path", e);
+  }
+  if (instant) {
+    console.log(`[assistant] instant hit (${instant.action ?? "info"})`);
+    return NextResponse.json({
+      reply: instant.reply,
+      properties: instant.properties,
+      admin: !!admin,
+      action: instant.action,
+    });
   }
 
   try {
