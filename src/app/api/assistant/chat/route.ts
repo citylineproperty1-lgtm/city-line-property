@@ -151,6 +151,186 @@ function money(n: number): string {
   return `PKR ${n.toLocaleString("en-PK")}`;
 }
 
+// ---------------------------------------------------------------- streaming
+
+/**
+ * NDJSON response contract:
+ *   {"type":"delta","text":"..."}   — streamed reply text (may repeat/replace)
+ *   {"type":"final","reply":...}    — authoritative answer, same fields as the
+ *                                     old JSON body (reply/properties/admin/
+ *                                     action) so an old cached widget still
+ *                                     parses it via res.json().
+ * Error responses (429/400/500) remain application/json — the widget checks
+ * the content-type and falls back to the legacy JSON branch for those.
+ */
+const NDJSON_HEADERS: Record<string, string> = {
+  "Content-Type": "application/x-ndjson; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Accel-Buffering": "no",
+};
+
+function ndjsonFinal(payload: Record<string, unknown>): Response {
+  return new Response(JSON.stringify({ type: "final", ...payload }) + "\n", {
+    status: 200,
+    headers: NDJSON_HEADERS,
+  });
+}
+
+/**
+ * Decode the prefix of a JSON string literal body (text after the opening
+ * quote, up to the closing quote). Returns the decoded text and whether the
+ * closing quote has been seen. Handles \\, \", \/, \n, \t, \r and \uXXXX.
+ * Incomplete escapes at the buffer tail are simply omitted this tick — the
+ * next chunk completes them.
+ */
+function decodeJsonStringPrefix(s: string): { text: string; closed: boolean } {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\") {
+      const n = s[i + 1];
+      if (n === undefined) break; // escape cut in half — wait for more
+      if (n === '"') out += '"';
+      else if (n === "\\") out += "\\";
+      else if (n === "/") out += "/";
+      else if (n === "n") out += "\n";
+      else if (n === "t") out += "\t";
+      else if (n === "r") out += "\r";
+      else if (n === "b") out += "\b";
+      else if (n === "f") out += "\f";
+      else if (n === "u") {
+        const hex = s.slice(i + 2, i + 6);
+        if (hex.length < 4 || !/^[0-9a-fA-F]{4}$/.test(hex)) break;
+        out += String.fromCharCode(parseInt(hex, 16));
+        i += 5;
+      } else out += n;
+      i++;
+      continue;
+    }
+    if (c === '"') return { text: out, closed: true };
+    out += c;
+  }
+  return { text: out, closed: false };
+}
+
+type DeltaSink = (event: Record<string, unknown>) => void;
+
+/**
+ * ONE model round, streamed. Sends `stream: true` and consumes the SSE body
+ * the SDK passes through. While the JSON streams in, we progressively
+ * extract the user-facing text from the {"action":"reply","text":"..."}
+ * contract and forward it as delta events — the visitor starts READING the
+ * answer after the first tokens instead of staring at dots for 6-9s.
+ *
+ * Works with both transports: when the gateway ignores `stream` the SDK
+ * resolves a normal JSON completion and the full text is returned in one
+ * piece (no deltas — same UX as before, nothing breaks).
+ */
+async function llmRound(
+  zai: Awaited<ReturnType<typeof ZAI.create>>,
+  messages: ChatMsg[],
+  send: DeltaSink
+): Promise<string> {
+  // Upstream LLM occasionally 429s under load — retry with backoff.
+  // (600ms steps recover transient 429s without piling seconds onto the wait.)
+  let completion: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      completion = await zai.chat.completions.create({
+        // The public Z.ai API (Vercel env-config mode) requires an explicit
+        // model; the sandbox internal gateway has a server default and must
+        // stay untouched. max_tokens caps runaway generations (the reply
+        // contract is ~90 words of JSON) without ever truncating a normal one.
+        ...(isEnvConfigured()
+          ? { model: process.env.ZAI_MODEL || DEFAULT_ENV_MODEL, max_tokens: 700 }
+          : {}),
+        messages,
+        stream: true,
+        thinking: { type: "disabled" },
+      });
+      break;
+    } catch (err) {
+      const isRate = err instanceof Error && /429|rate/i.test(err.message);
+      if (attempt === 3 || !isRate) throw err;
+      await new Promise((r) => setTimeout(r, 600 * attempt));
+    }
+  }
+
+  // The SDK passes the raw HTTP body through when streaming: on the sandbox
+  // gateway the completion IS the ReadableStream itself; on other transports
+  // it may be wrapped in .body — and a plain {choices:[...]} JSON completion
+  // means the gateway ignored the stream flag (no deltas, same UX as before).
+  const asObj = completion as
+    | {
+        getReader?: () => ReadableStreamDefaultReader<Uint8Array>;
+        body?: { getReader?: () => ReadableStreamDefaultReader<Uint8Array> };
+        choices?: Array<{
+          delta?: { content?: string };
+          message?: { content?: string };
+        }>;
+      }
+    | null;
+
+  const reader =
+    asObj?.getReader?.() ?? asObj?.body?.getReader?.() ?? null;
+  if (!reader) {
+    return asObj?.choices?.[0]?.message?.content ?? "";
+  }
+
+  const dec = new TextDecoder();
+  let sseBuf = "";
+  let raw = "";
+  // progressive reply-text extractor state
+  let replyConfirmed = false;
+  let textKeyIdx = -1;
+  let emitted = 0;
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    sseBuf += dec.decode(value, { stream: true });
+    const lines = sseBuf.split("\n");
+    sseBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t || !t.startsWith("data:")) continue;
+      const payload = t.slice(5).trim();
+      if (payload === "[DONE]") return raw;
+      let piece = "";
+      try {
+        const j = JSON.parse(payload) as {
+          choices?: Array<{
+            delta?: { content?: string };
+            message?: { content?: string };
+          }>;
+        };
+        piece =
+          j.choices?.[0]?.delta?.content ?? j.choices?.[0]?.message?.content ?? "";
+      } catch {
+        continue; // partial SSE line — next chunk completes it
+      }
+      if (!piece) continue;
+      raw += piece;
+
+      if (!replyConfirmed && /"action"\s*:\s*"reply"/.test(raw)) replyConfirmed = true;
+      if (replyConfirmed) {
+        if (textKeyIdx < 0) {
+          const m = /"text"\s*:\s*"/.exec(raw);
+          if (m) textKeyIdx = m.index + m[0].length;
+        }
+        if (textKeyIdx >= 0) {
+          const decoded = decodeJsonStringPrefix(raw.slice(textKeyIdx));
+          if (decoded.text.length > emitted) {
+            send({ type: "delta", text: decoded.text.slice(emitted) });
+            emitted = decoded.text.length;
+          }
+        }
+      }
+    }
+  }
+  return raw;
+}
+
 // ---------------------------------------------------------------- actions
 
 async function runSearch(
@@ -586,7 +766,7 @@ export async function POST(req: NextRequest) {
   // secrets. Mutations politely point at the Admin panel.
   if (!(await isZaiConfigured())) {
     const fb = await fallbackAnswer(message);
-    return NextResponse.json({ reply: fb.reply, properties: fb.properties, admin: !!admin, action: fb.action });
+    return ndjsonFinal({ reply: fb.reply, properties: fb.properties, admin: !!admin, action: fb.action });
   }
 
   // INSTANT PATH — sub-second answers for high-confidence messages. Any
@@ -599,7 +779,7 @@ export async function POST(req: NextRequest) {
   }
   if (instant) {
     console.log(`[assistant] instant hit (${instant.action ?? "info"})`);
-    return NextResponse.json({
+    return ndjsonFinal({
       reply: instant.reply,
       properties: instant.properties,
       admin: !!admin,
@@ -607,203 +787,210 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  try {
-    await ensureZaiConfig();
-    const zai = await getZai();
-    const messages: ChatMsg[] = [
-      { role: "assistant", content: systemPrompt(admin) },
-      ...history,
-      { role: "user", content: message },
-    ];
+  // STREAMING AGENT — the whole model pipeline runs inside the response
+  // stream: reply text is forwarded as {"type":"delta"} events the moment
+  // the model emits it, and the authoritative {"type":"final"} event closes
+  // every exit path (including the offline-brain degradation below).
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const enc = new TextEncoder();
+        let closed = false;
+        const send: DeltaSink = (event) => {
+          if (closed) return;
+          try {
+            controller.enqueue(enc.encode(JSON.stringify(event) + "\n"));
+          } catch {
+            closed = true; // client disconnected mid-stream
+          }
+        };
+        const finish = (payload: Record<string, unknown>) => {
+          send({ type: "final", ...payload });
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        };
 
-    let lastAction = "";
-    let repeatedAction = false;
-    const collected: ReturnType<typeof serializeProperty>[] = [];
-
-    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-      // Upstream LLM occasionally 429s under load — retry with backoff.
-      // (Shorter waits: 1.5s/3s backoffs piled seconds onto an already
-      // slow-feeling chat; 600ms steps recover transient 429s just as well.)
-      const t0 = Date.now();
-      let completion;
-      for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-          completion = await zai.chat.completions.create({
-            // The public Z.ai API (Vercel env-config mode) requires an
-            // explicit model; the sandbox internal gateway has a server
-            // default and must stay untouched.
-            ...(isEnvConfigured()
-              ? { model: process.env.ZAI_MODEL || DEFAULT_ENV_MODEL }
-              : {}),
-            messages,
-            thinking: { type: "disabled" },
-          });
-          break;
-        } catch (err) {
-          const isRate =
-            err instanceof Error && /429|rate/i.test(err.message);
-          if (attempt === 3 || !isRate) throw err;
-          await new Promise((r) => setTimeout(r, 600 * attempt));
-        }
-      }
-      const raw = completion.choices[0]?.message?.content ?? "";
-      const parsed = extractJson(raw);
+          await ensureZaiConfig();
+          const zai = await getZai();
+          const messages: ChatMsg[] = [
+            { role: "assistant", content: systemPrompt(admin) },
+            ...history,
+            { role: "user", content: message },
+          ];
 
-      if (!parsed || typeof parsed.action !== "string") {
-        // model answered in prose — pass it through as the reply
-        if (raw.trim()) {
-          return NextResponse.json({
-            reply: raw.trim(),
+          let lastAction = "";
+          let repeatedAction = false;
+          const collected: ReturnType<typeof serializeProperty>[] = [];
+
+          for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+            const t0 = Date.now();
+            // ONE streamed model round — reply text already flows to the
+            // visitor as delta events while the JSON is still generating.
+            const raw = await llmRound(zai, messages, send);
+            const parsed = extractJson(raw);
+
+            if (!parsed || typeof parsed.action !== "string") {
+              // model answered in prose — pass it through as the reply.
+              // (A truncated/mangled JSON stream is NOT prose — never show it.)
+              const prose = raw.trim();
+              if (prose && !prose.startsWith("{")) {
+                finish({ reply: prose, properties: collected, admin: !!admin });
+                return;
+              }
+              finish({
+                reply:
+                  "Sorry, I did not understand that. Try: “3 marla plot in Etihad Phase 1” or “add listing”.",
+                properties: collected,
+                admin: !!admin,
+              });
+              return;
+            }
+
+            const action = String(parsed.action);
+            console.log(
+              `[assistant] round ${round} action=${action} admin=${!!admin} llm=${Date.now() - t0}ms`
+            );
+            const args =
+              parsed.args && typeof parsed.args === "object"
+                ? (parsed.args as Record<string, unknown>)
+                : {};
+
+            if (action === "reply") {
+              finish({
+                reply: String(parsed.text ?? "").trim() || "Done.",
+                properties: collected,
+                admin: !!admin,
+                action: lastAction || undefined,
+              });
+              return;
+            }
+
+            lastAction = action;
+            let result: Record<string, unknown>;
+            if (repeatedAction) {
+              // The model already ran this exact action — do NOT run it again.
+              // Force it to answer with what it has.
+              result = {
+                note: "You already ran this action and have the results above. You MUST now send the final answer as {\"action\":\"reply\",\"text\":\"...\"} — do not call any tool again.",
+              };
+            } else {
+              repeatedAction = true;
+              try {
+                if (action === "search_properties") result = await runSearch(args, admin);
+                else if (action === "get_property") result = await runGet(args);
+                else if (action === "add_listing") result = await runAdd(args, admin);
+                else if (action === "remove_listing") result = await runRemove(args, admin);
+                else result = { error: `Unknown action "${action}".` };
+              } catch (e) {
+                console.error("assistant action", action, e);
+                result = { error: "The action failed — please try again." };
+              }
+            }
+
+            // attach full card data for the frontend — the tools now serialize
+            // full rows themselves (single DB pass; no extra findMany here)
+            if (Array.isArray(result.cards)) {
+              collected.length = 0;
+              collected.push(...(result.cards as ReturnType<typeof serializeProperty>[]));
+            } else if (result.card) {
+              collected.length = 0;
+              collected.push(result.card as ReturnType<typeof serializeProperty>);
+            }
+
+            // FAST PATH — the #1 latency killer was the SECOND LLM round that
+            // only re-phrased search results into prose. The cards already
+            // carry every detail, so we answer right here from a template and
+            // skip the model entirely: ONE LLM round for searches. The
+            // template also goes out as a delta so the bubble appears at once.
+            if (action === "search_properties" && Array.isArray(result.properties)) {
+              const props = result.properties as Array<{
+                reference: string;
+                title: string;
+                priceLabel: string;
+              }>;
+              const reply = props.length
+                ? `I found ${props.length} match${props.length === 1 ? "" : "es"}. Top option${
+                    props.length === 1 ? "" : "s"
+                  }:\n` +
+                  props
+                    .slice(0, 4)
+                    .map((p) => `• ${p.reference}: ${p.title} — ${p.priceLabel}`)
+                    .join("\n") +
+                  `\n\nAsk me about any of these for full details, or tell me your budget and I will narrow the search down.`
+                : "Sorry — nothing matched that search just now. Tell me your budget, size or block and I will check again for you.";
+              send({ type: "delta", text: reply });
+              finish({ reply, properties: collected, admin: !!admin, action: lastAction });
+              return;
+            }
+
+            // compact summary for the model (keeps tokens small)
+            const brief =
+              action === "search_properties"
+                ? {
+                    total: result.total,
+                    note: result.note,
+                    error: result.error,
+                    properties: (
+                      result.properties as Array<Record<string, unknown>> | undefined
+                    )?.map((p) => ({
+                      reference: p.reference,
+                      title: p.title,
+                      priceLabel: p.priceLabel,
+                      district: p.district,
+                      type: p.type,
+                      status: p.status,
+                      listingState: p.listingState,
+                    })),
+                  }
+                : result;
+
+            messages.push({ role: "assistant", content: JSON.stringify(parsed) });
+            messages.push({
+              role: "user",
+              content: `[TOOL_RESULT] ${action}: ${JSON.stringify(brief)}`,
+            });
+          }
+
+          // Rounds exhausted — if searches already produced cards, summarise
+          // them instead of failing; the user still gets a useful answer.
+          if (collected.length) {
+            const lines = collected
+              .slice(0, 4)
+              .map((p) => `• ${p.reference}: ${p.title} — ${formatPKR(p.price)}`);
+            finish({
+              reply: `Here's what I found:\n${lines.join("\n")}\n\nAsk me about any of these for full details.`,
+              properties: collected,
+              admin: !!admin,
+              action: lastAction || undefined,
+            });
+            return;
+          }
+          finish({
+            reply: "I could not finish that request — please rephrase it.",
             properties: collected,
             admin: !!admin,
+            action: lastAction || undefined,
           });
-        }
-        return NextResponse.json({
-          reply:
-            "Sorry, I did not understand that. Try: “3 marla plot in Etihad Phase 1” or “add listing”.",
-          properties: collected,
-          admin: !!admin,
-        });
-      }
-
-      const action = String(parsed.action);
-      console.log(
-        `[assistant] round ${round} action=${action} admin=${!!admin} llm=${Date.now() - t0}ms`
-      );
-      const args =
-        parsed.args && typeof parsed.args === "object"
-          ? (parsed.args as Record<string, unknown>)
-          : {};
-
-      if (action === "reply") {
-        return NextResponse.json({
-          reply: String(parsed.text ?? "").trim() || "Done.",
-          properties: collected,
-          admin: !!admin,
-          action: lastAction || undefined,
-        });
-      }
-
-      lastAction = action;
-      let result: Record<string, unknown>;
-      if (repeatedAction) {
-        // The model already ran this exact action — do NOT run it again.
-        // Force it to answer with what it has.
-        result = {
-          note: "You already ran this action and have the results above. You MUST now send the final answer as {\"action\":\"reply\",\"text\":\"...\"} — do not call any tool again.",
-        };
-      } else {
-        repeatedAction = true;
-        try {
-          if (action === "search_properties") result = await runSearch(args, admin);
-          else if (action === "get_property") result = await runGet(args);
-          else if (action === "add_listing") result = await runAdd(args, admin);
-          else if (action === "remove_listing") result = await runRemove(args, admin);
-          else result = { error: `Unknown action "${action}".` };
         } catch (e) {
-          console.error("assistant action", action, e);
-          result = { error: "The action failed — please try again." };
+          // AI configured but broken (SDK/network/quota)? Degrade to the
+          // offline brain so visitors still get an answer instead of a dead
+          // end — delivered through the stream so the widget stays in sync.
+          console.error("POST /api/assistant/chat", e);
+          try {
+            const fb = await fallbackAnswer(message);
+            finish({ reply: fb.reply, properties: fb.properties, admin: !!admin, action: fb.action });
+          } catch (fbError) {
+            console.error("assistant fallback also failed", fbError);
+            finish({ reply: "The assistant is unavailable right now — please try again." });
+          }
         }
-      }
-
-      // attach full card data for the frontend — the tools now serialize
-      // full rows themselves (single DB pass; no extra findMany here)
-      if (Array.isArray(result.cards)) {
-        collected.length = 0;
-        collected.push(...(result.cards as ReturnType<typeof serializeProperty>[]));
-      } else if (result.card) {
-        collected.length = 0;
-        collected.push(result.card as ReturnType<typeof serializeProperty>);
-      }
-
-      // FAST PATH — the #1 latency killer was the SECOND LLM round that only
-      // re-phrased search results into prose. The cards already carry every
-      // detail, so we answer right here from a template and skip the model
-      // entirely: ONE LLM round for searches instead of two (~half the wait).
-      if (action === "search_properties" && Array.isArray(result.properties)) {
-        const props = result.properties as Array<{
-          reference: string;
-          title: string;
-          priceLabel: string;
-        }>;
-        const reply = props.length
-          ? `I found ${props.length} match${props.length === 1 ? "" : "es"}. Top option${
-              props.length === 1 ? "" : "s"
-            }:\n` +
-            props
-              .slice(0, 4)
-              .map((p) => `• ${p.reference}: ${p.title} — ${p.priceLabel}`)
-              .join("\n") +
-            `\n\nAsk me about any of these for full details, or tell me your budget and I will narrow the search down.`
-          : "Sorry — nothing matched that search just now. Tell me your budget, size or block and I will check again for you.";
-        return NextResponse.json({
-          reply,
-          properties: collected,
-          admin: !!admin,
-          action: lastAction,
-        });
-      }
-
-      // compact summary for the model (keeps tokens small)
-      const brief =
-        action === "search_properties"
-          ? {
-              total: result.total,
-              note: result.note,
-              error: result.error,
-              properties: (result.properties as Array<Record<string, unknown>> | undefined)?.map(
-                (p) => ({
-                  reference: p.reference,
-                  title: p.title,
-                  priceLabel: p.priceLabel,
-                  district: p.district,
-                  type: p.type,
-                  status: p.status,
-                  listingState: p.listingState,
-                })
-              ),
-            }
-          : result;
-
-      messages.push({ role: "assistant", content: JSON.stringify(parsed) });
-      messages.push({
-        role: "user",
-        content: `[TOOL_RESULT] ${action}: ${JSON.stringify(brief)}`,
-      });
-    }
-
-    // Rounds exhausted — if searches already produced cards, summarise them
-    // instead of failing; the user still gets a useful answer.
-    if (collected.length) {
-      const lines = collected
-        .slice(0, 4)
-        .map((p) => `• ${p.reference}: ${p.title} — ${formatPKR(p.price)}`);
-      return NextResponse.json({
-        reply: `Here's what I found:\n${lines.join("\n")}\n\nAsk me about any of these for full details.`,
-        properties: collected,
-        admin: !!admin,
-        action: lastAction || undefined,
-      });
-    }
-    return NextResponse.json({
-      reply: "I could not finish that request — please rephrase it.",
-      properties: collected,
-      admin: !!admin,
-      action: lastAction || undefined,
-    });
-  } catch (e) {
-    // AI configured but broken (SDK/network/quota)? Degrade to the offline
-    // brain so visitors still get an answer instead of a dead end.
-    console.error("POST /api/assistant/chat", e);
-    try {
-      const fb = await fallbackAnswer(message);
-      return NextResponse.json({ reply: fb.reply, properties: fb.properties, admin: !!admin, action: fb.action });
-    } catch (fbError) {
-      console.error("assistant fallback also failed", fbError);
-      return NextResponse.json(
-        { error: "The assistant is unavailable right now — please try again." },
-        { status: 500 }
-      );
-    }
-  }
+      },
+    }),
+    { status: 200, headers: NDJSON_HEADERS }
+  );
 }

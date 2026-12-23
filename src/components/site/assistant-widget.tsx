@@ -251,6 +251,7 @@ export function AssistantWidget() {
   const [cards, setCards] = useState<Property[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [streamText, setStreamText] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [mutated, setMutated] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -315,6 +316,7 @@ export function AssistantWidget() {
       voiceDraftRef.current = ""; // dictation base starts fresh next time
       setMsgs((m) => [...m, { role: "user", content: displayAs ?? message }]);
       setBusy(true);
+      setStreamText(null);
       try {
         const res = await fetch("/api/assistant/chat", {
           method: "POST",
@@ -324,17 +326,83 @@ export function AssistantWidget() {
             history: msgs.filter((_, i) => i > 0).slice(-12), // skip welcome
           }),
         });
-        const data = await res.json();
-        if (data.reply) {
-          setMsgs((m) => [...m, { role: "assistant", content: data.reply }]);
-          if (Array.isArray(data.properties)) setCards(data.properties);
-          if (data.action === "add_listing" || data.action === "remove_listing") {
-            setMutated(true);
+        const ct = res.headers.get("content-type") ?? "";
+        let reply = "";
+        let cards: Property[] | null = null;
+        let action: string | undefined;
+
+        if (!res.ok || ct.includes("application/json")) {
+          // Legacy / error JSON path (429 rate limit, 400, old server, …)
+          const data = await res.json().catch(() => ({}) as Record<string, unknown>);
+          const d = data as {
+            reply?: string;
+            properties?: Property[];
+            action?: string;
+            error?: string;
+          };
+          reply = d.reply ?? "";
+          cards = Array.isArray(d.properties) ? d.properties : null;
+          action = d.action;
+          if (!reply) reply = d.error ?? "Something went wrong — try again.";
+        } else if (res.body) {
+          // NDJSON stream: {"type":"delta","text":...} lines paint the answer
+          // live while the model generates; {"type":"final",...} carries the
+          // authoritative reply + property cards and closes the turn.
+          type FinalEv = {
+            reply?: string;
+            properties?: Property[];
+            action?: string;
+          };
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          let draft = "";
+          let fin: FinalEv | null = null;
+          const handleLine = (line: string) => {
+            const t = line.trim();
+            if (!t) return;
+            try {
+              const ev = JSON.parse(t) as {
+                type?: string;
+                text?: string;
+              } & FinalEv;
+              if (ev.type === "delta" && typeof ev.text === "string") {
+                draft += ev.text;
+                setStreamText(draft);
+              } else if (ev.type === "final") {
+                fin = { reply: ev.reply, properties: ev.properties, action: ev.action };
+              }
+            } catch {
+              /* partial line — ignore */
+            }
+          };
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() ?? "";
+            for (const line of lines) handleLine(line);
           }
+          if (buf.trim()) handleLine(buf);
+          const f = fin as FinalEv | null;
+          reply = f?.reply ?? draft;
+          cards = Array.isArray(f?.properties) ? f!.properties ?? null : null;
+          action = f?.action;
+        } else {
+          reply = "Connection problem — please try again.";
+        }
+
+        if (action === "add_listing" || action === "remove_listing") {
+          setMutated(true);
+        }
+        if (reply) {
+          setMsgs((m) => [...m, { role: "assistant", content: reply }]);
+          if (cards) setCards(cards);
         } else {
           setMsgs((m) => [
             ...m,
-            { role: "assistant", content: data.error ?? "Something went wrong — try again." },
+            { role: "assistant", content: "Something went wrong — try again." },
           ]);
         }
       } catch {
@@ -344,6 +412,7 @@ export function AssistantWidget() {
         ]);
       } finally {
         setBusy(false);
+        setStreamText(null);
       }
     },
     [busy, msgs]
@@ -726,12 +795,24 @@ export function AssistantWidget() {
                 </a>
               )}
 
-              {busy && (
+              {/* live streaming reply — text paints as the model generates */}
+              {busy && streamText === null && (
                 <div className="flex justify-start">
                   <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-md bg-muted px-4 py-3">
                     <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-teal-600 [animation-delay:0ms]" />
                     <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-teal-600 [animation-delay:120ms]" />
                     <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-teal-600 [animation-delay:240ms]" />
+                  </div>
+                </div>
+              )}
+              {busy && streamText !== null && (
+                <div className="flex justify-start">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-muted px-3.5 py-2 text-[13px] leading-relaxed text-foreground">
+                    {streamText}
+                    <span
+                      aria-hidden
+                      className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-teal-600"
+                    />
                   </div>
                 </div>
               )}
