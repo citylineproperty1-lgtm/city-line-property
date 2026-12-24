@@ -101,8 +101,13 @@ export function DetailUnlockGate({
       return;
     }
     setStage("gate");
-    // Auto-open the modal on the first couple of listing views only.
-    if (readDeclines() < 2) {
+    // Visitors arriving from a shared link (QR scan / WhatsApp share /
+    // brochure QR — marked with ?src=…) came to see ONE specific listing
+    // someone sent them. Auto-walling them at first paint reads as
+    // "the page is broken". Show the property immediately; the slim
+    // unlock pill stays so the lead is still one tap away.
+    const fromShare = /[?&]src=(share|qr|brochure)\b/.test(window.location.search);
+    if (!fromShare && readDeclines() < 2) {
       const t = setTimeout(() => {
         // Tell other widgets (e.g. the contact bubble) to stand down —
         // two dialogs at once is clutter.

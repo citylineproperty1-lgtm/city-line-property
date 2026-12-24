@@ -45,8 +45,9 @@ export function ShareDialog({
     // Canonical share link: the SEO real path. Never mix the current
     // pathname with a fresh hash — that produced
     // /property/<id>#/property/<id> when the listing was opened on its
-    // real path first.
-    return `${window.location.origin}/property/${property.id}`;
+    // real path first. ?src=share tells the detail gate to skip its
+    // auto-opening wall — a QR scanner wants the listing, not a form.
+    return `${window.location.origin}/property/${property.id}?src=share`;
   }, [property.id]);
 
   const shareText = useMemo(
