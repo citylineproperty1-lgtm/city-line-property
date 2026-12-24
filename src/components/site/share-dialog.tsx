@@ -42,12 +42,10 @@ export function ShareDialog({
 
   const url = useMemo(() => {
     if (typeof window === "undefined") return "";
-    // Canonical share link: the SEO real path. Never mix the current
-    // pathname with a fresh hash — that produced
-    // /property/<id>#/property/<id> when the listing was opened on its
-    // real path first. ?src=share tells the detail gate to skip its
-    // auto-opening wall — a QR scanner wants the listing, not a form.
-    return `${window.location.origin}/property/${property.id}?src=share`;
+    // Canonical share link: the SEO real path — origin + /property/<id>.
+    // Short and clean: reads perfectly in WhatsApp, after Copy, and keeps
+    // the QR low-density so it stays sharp and easy to scan.
+    return `${window.location.origin}/property/${property.id}`;
   }, [property.id]);
 
   const shareText = useMemo(
@@ -79,7 +77,7 @@ export function ShareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm rounded-3xl p-6 sm:p-7" role="dialog" aria-label="Share this property">
+      <DialogContent className="max-w-sm overflow-hidden rounded-3xl p-6 sm:p-7" role="dialog" aria-label="Share this property">
         <DialogHeader>
           <DialogTitle className="text-left text-lg font-semibold tracking-tight">
             Share this property
@@ -90,27 +88,34 @@ export function ShareDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* QR card */}
-        <div className="mt-2 flex flex-col items-center rounded-2xl border border-border bg-muted/50 px-4 py-5">
+        {/* QR card — min-w-0: as a grid item it must be allowed to shrink,
+            or a wide sibling (the nowrap URL row) stretches the whole grid
+            column and the card bleeds off-screen on phones. */}
+        <div className="mt-2 flex min-w-0 flex-col items-center rounded-2xl border border-border bg-muted/50 px-4 py-5">
           {url ? (
             <QRCodeSVG
               value={url}
-              size={168}
+              size={184}
               level="M"
               bgColor="#ffffff"
               fgColor="#0F172A"
+              /* Hard pixel edges — no anti-aliasing fuzz, so the code reads
+                 crisp on every screen (the "blurry QR" fix). */
+              style={{ shapeRendering: "crispEdges" }}
               data-testid="share-qr"
             />
           ) : (
-            <div className="h-[168px] w-[168px] animate-pulse rounded-xl bg-muted" aria-hidden />
+            <div className="h-[184px] w-[184px] animate-pulse rounded-xl bg-muted" aria-hidden />
           )}
           <p className="mt-3 text-[12px] font-medium text-muted-foreground">
             Point the camera — the listing opens instantly
           </p>
         </div>
 
-        {/* Link + copy */}
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-border bg-muted/60 px-3 py-2.5">
+        {/* Link + copy — min-w-0 lets the row shrink below the URL's
+            intrinsic width so truncate can ellipsize instead of pushing
+            the dialog wider than the screen. */}
+        <div className="mt-4 flex min-w-0 items-center gap-2 rounded-xl border border-border bg-muted/60 px-3 py-2.5">
           <p className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground" aria-label="Property link">
             {url || "…"}
           </p>

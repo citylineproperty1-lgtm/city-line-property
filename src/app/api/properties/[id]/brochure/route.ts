@@ -165,9 +165,10 @@ export async function GET(
     const page = pdf.addPage([A4.W, A4.H]);
     const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
     const reg = await pdf.embedFont(StandardFonts.Helvetica);
-    // ?src=qr marks a brochure/QR arrival — the detail gate skips its
-    // auto-opening unlock wall so the scanned visitor sees the listing.
-    const pageUrl = `${siteOrigin(req)}/property/${p.id}?src=qr`;
+    // Clean canonical URL for the QR — short = low-density = sharp scan.
+    // The detail gate skips its auto-opening wall for deep-link arrivals
+    // on its own, so no tracking param is needed here.
+    const pageUrl = `${siteOrigin(req)}/property/${p.id}`;
 
     /* ---------------- Header band ---------------- */
     const HEADER_H = 62;

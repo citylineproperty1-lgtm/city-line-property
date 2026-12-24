@@ -197,6 +197,12 @@ export const useAppStore = create<AppState>()(
       navigate: (view) => {
         set({ view });
         if (typeof window !== "undefined") {
+          // Marks that in-app navigation has happened. The detail gate uses
+          // this to tell a browsed visit (flag set — soft unlock ask shows)
+          // from a deep-link arrival (flag unset — visitor came straight to
+          // ONE listing via WhatsApp / QR / Google / typed URL, never wall
+          // them at first paint).
+          (window as unknown as { __clpNavigated?: boolean }).__clpNavigated = true;
           // Real, crawlable URL when the view has one (SEO); hash form for
           // the rest. pushState with a path+hash keeps hashchange/popstate
           // semantics working for back/forward.

@@ -101,13 +101,14 @@ export function DetailUnlockGate({
       return;
     }
     setStage("gate");
-    // Visitors arriving from a shared link (QR scan / WhatsApp share /
-    // brochure QR — marked with ?src=…) came to see ONE specific listing
-    // someone sent them. Auto-walling them at first paint reads as
-    // "the page is broken". Show the property immediately; the slim
-    // unlock pill stays so the lead is still one tap away.
-    const fromShare = /[?&]src=(share|qr|brochure)\b/.test(window.location.search);
-    if (!fromShare && readDeclines() < 2) {
+    // Deep-link arrivals (WhatsApp share / QR scan / Google / typed URL)
+    // open a fresh document — the SPA has not navigated yet, so the flag
+    // the router sets on in-app navigation is still unset. They came to
+    // see ONE specific listing someone sent them: auto-walling them at
+    // first paint reads as "the page is broken". Show the property
+    // immediately; the slim unlock pill stays so the lead is one tap away.
+    const deepLink = !(window as unknown as { __clpNavigated?: boolean }).__clpNavigated;
+    if (!deepLink && readDeclines() < 2) {
       const t = setTimeout(() => {
         // Tell other widgets (e.g. the contact bubble) to stand down —
         // two dialogs at once is clutter.
