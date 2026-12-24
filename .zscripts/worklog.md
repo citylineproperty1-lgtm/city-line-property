@@ -23,3 +23,10 @@
 - Root cause 2 (perceived junk): ?src=share/qr params (from previous gate fix) looked wrong in copied/WhatsApp links. Dropped both; DetailUnlockGate now detects deep-link arrivals via window.__clpNavigated set in store.navigate() — deep link (WhatsApp/QR/Google/typed) = no wall at first paint; browsed visit (in-app nav already happened) = wall still opens. Verified both branches with real mouse click.
 - QR: shorter URL (one version less) + size 184 + shapeRendering crispEdges. Decoded from screenshot: clean origin/property/<id>.
 - Verified: lint clean; health sha a707c03 matches; live /property/<id> 200; upload route patrol OK.
+## 2026-12-24 — SEO + GEO: /llms-full.txt AI catalog + AI-phrased FAQs (sha 0a37788)
+- Owner request: "do seo and GEO so when someone asks ChatGPT/AI for the best property dealer, they show our website".
+- Audited existing SEO (all live & correct): robots.txt (AI bots allowed), /llms.txt, dynamic sitemap.xml, RealEstateAgent+WebSite+FAQPage+Product/Offer JSON-LD, per-URL metadata, IndexNow pings, GSC file.
+- New: GET /llms-full.txt (llmstxt.org full catalog) — route handler generates from live DB: 19+ listings with reference, PKR price (Crore/Lakh), sqft+Marla, rooms, location, availability, canonical URL + business facts + citation request. text/markdown, edge-cached 1h, DB-fail fallback, never throws.
+- faq.ts: +3 questions phrased exactly like AI prompts ("Who is the best property dealer in Etihad Town Phase 1, Lahore?", "Which real estate agency in Lahore charges only 1% commission?", "Can overseas Pakistanis buy...?") — auto-flow into visible homepage accordion + FAQPage JSON-LD.
+- robots.txt: +Claude-User, anthropic-ai, Perplexity-User, DuckAssistBot, YouBot, cohere-ai; llms.txt links llms-full.
+- Verified locally: lint clean; /llms-full.txt 200 (19 listings); FAQ visible+JSON-LD on /; property page og:title/canonical/JSON-LD intact; agent-browser homepage + FAQ expand + property cold-load all clean, no console errors.
