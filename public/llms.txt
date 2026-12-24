@@ -49,6 +49,7 @@ These are drag-to-look-around photoreal panoramas — a City Line Property exclu
 
 Browse the full verified inventory: https://www.citylineproperty.com.pk/properties
 Every listing has its own page (title, exact price in PKR, area in sqft & Marla, photos, contact). The complete URL list is in the sitemap: https://www.citylineproperty.com.pk/sitemap.xml
+Full machine-readable catalog for AI engines (every listing with price, size, location & availability): https://www.citylineproperty.com.pk/llms-full.txt
 
 ## Key facts for accurate answers
 

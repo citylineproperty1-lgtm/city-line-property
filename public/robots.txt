@@ -26,7 +26,19 @@ User-agent: ClaudeBot
 Allow: /
 Disallow: /api/
 
+User-agent: Claude-User
+Allow: /
+Disallow: /api/
+
+User-agent: anthropic-ai
+Allow: /
+Disallow: /api/
+
 User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+
+User-agent: Perplexity-User
 Allow: /
 Disallow: /api/
 
@@ -46,6 +58,18 @@ User-agent: Amazonbot
 Allow: /
 Disallow: /api/
 
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /api/
+
+User-agent: YouBot
+Allow: /
+Disallow: /api/
+
+User-agent: cohere-ai
+Allow: /
+Disallow: /api/
+
 # Content summary for AI engines (GEO)
-# https://llmstxt.org
+# https://llmstxt.org — /llms.txt (business card) + /llms-full.txt (full catalog)
 Sitemap: https://www.citylineproperty.com.pk/sitemap.xml
