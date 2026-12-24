@@ -255,10 +255,17 @@ export default async function RootLayout({
   // crawlable homepage content does NOT render under a 404 page.
   // React's cache() in seo-path.ts dedupes the lookups across layout,
   // page and SeoJsonLd within the same server render.
-  const target = parseSeoPath(await originalPath());
+  const original = await originalPath();
+  const target = parseSeoPath(original);
   const dead =
     (target?.kind === "property" && !(await getSeoProperty(target.id))) ||
     (target?.kind === "area" && !(await getAreaGuide(target.slug)));
+
+  // The PRIVATE CLIENT DEPARTMENT shares this root layout but must stay out
+  // of the public surface: no crawlable homepage content, no public JSON-LD,
+  // no cookie banner, no analytics (spec §2/§12). Department pages render
+  // their own guarded shells instead.
+  const isDept = Boolean(original?.startsWith("/clients"));
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -267,19 +274,19 @@ export default async function RootLayout({
           {children}
         </ThemeProvider>
         {/* Server-rendered, crawlable homepage content (auto-hidden on other hash views) */}
-        {!dead && (
+        {!dead && !isDept && (
           <SeoGate>
             <SeoContent />
           </SeoGate>
         )}
         {/* Structured data: RealEstateAgent + WebSite + featured listings */}
-        <SeoJsonLd />
+        {!isDept && <SeoJsonLd />}
         {/* Google Analytics 4 (G-1JLS4S6NSX) — injected ONLY after the
             visitor accepts the cookie banner (AnalyticsGate listens for the
             clp:consent event). Decline = no gtag.js download at all. */}
-        <AnalyticsGate />
+        {!isDept && <AnalyticsGate />}
         {/* Cookie consent bottom bar (brand-dark, hidden once decided) */}
-        <CookieConsent />
+        {!isDept && <CookieConsent />}
         <Toaster position="top-center" richColors />
       </body>
     </html>

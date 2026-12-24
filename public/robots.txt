@@ -5,6 +5,7 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /#/admin
+Disallow: /clients
 
 # ---- AI search & answer engines explicitly welcome (GEO) ----
 # City Line Property wants to be cited by AI assistants and AI search.

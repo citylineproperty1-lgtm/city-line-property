@@ -213,3 +213,190 @@ model B2BProspect {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// PRIVATE CLIENT DEPARTMENT (staff CRM) — fully separate from the public
+// website and the property admin panel. Every read/write is server-guarded;
+// nothing here is exposed through public APIs, sitemaps or search.
+// ─────────────────────────────────────────────────────────────────────────
+
+// Department staff account. role ADMIN = department administrator,
+// STAFF = agent. Never rendered publicly; passwords only ever hashed.
+model StaffUser {
+  id                 String    @id @default(cuid())
+  name               String
+  // lowercase username OR email used at the login screen
+  loginId            String    @unique
+  passwordHash       String
+  role               String    @default("STAFF") // ADMIN | STAFF
+  active             Boolean   @default(true)
+  // forced password change on first login / after an admin reset
+  mustChangePassword Boolean   @default(true)
+  // admin-granted permissions (spec §3): team-wide read / edit-others
+  readAll            Boolean   @default(false)
+  editAll            Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  lastLoginAt        DateTime?
+  clientsCreated     Client[]        @relation("ClientCreatedBy")
+  requirementsCreated Requirement[] @relation("ReqCreatedBy")
+  requirementsAssigned Requirement[] @relation("ReqAssigned")
+  followUpsCreated   FollowUp[]      @relation("FollowUpCreatedBy")
+  auditLogs          ClientAuditLog[] @relation("AuditActor")
+}
+
+// Monotonic counter backing the human-readable client code CLPC-0001…
+model ClientCounter {
+  id    String @id // always "client"
+  value Int    @default(0)
+}
+
+// A client (person) — one row per real-world client; repeat visits add
+// REQUIREMENTS + FOLLOW-UPS, never a new client row (spec §8).
+model Client {
+  id              String    @id @default(cuid())
+  // readable unique ID, e.g. CLPC-0001 (shown on profiles)
+  code            String    @unique
+  name            String
+  // normalized digits, e.g. 923094499940 — used for search/duplicates
+  phone           String
+  // readable display form, e.g. 0309 4499940
+  phoneDisplay    String
+  altPhone        String?
+  altPhoneDisplay String?
+  // archive instead of hard delete (spec §10)
+  archived        Boolean   @default(false)
+  archivedAt      DateTime?
+  createdByStaffId String
+  createdBy       StaffUser @relation("ClientCreatedBy", fields: [createdByStaffId], references: [id])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  requirements    Requirement[]
+  @@index([phone])
+  @@index([archived, createdAt])
+}
+
+// Requirement category (Residential Plots, …) — admin-manageable, no code
+// changes needed to add more (spec §6).
+model ClientCategory {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  active    Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  requirements Requirement[]
+}
+
+// Society lookup ("Etihad Town", "Royal Enclave 1", …) — marlaSqft drives
+// the configurable Marla→sqft conversion (owner default 225, editable).
+model Society {
+  id        String  @id @default(cuid())
+  name      String  @unique
+  marlaSqft Int     @default(225)
+  active    Boolean @default(true)
+  phases    Phase[]
+  requirements Requirement[]
+}
+
+// Phase lookup under a society (Etihad Town Phase 1–4, …).
+model Phase {
+  id        String  @id @default(cuid())
+  societyId String
+  society   Society @relation(fields: [societyId], references: [id])
+  name      String
+  active    Boolean @default(true)
+  blocks    Block[]
+  requirements Requirement[]
+  @@unique([societyId, name])
+  @@index([societyId])
+}
+
+// Block lookup under a phase, split RESIDENTIAL / COMMERCIAL — Phase 1's
+// residential A–G and commercial A/C/E/J are seeded; other phases intentionally
+// start empty (spec §6: "do not assume these blocks apply to other phases").
+model Block {
+  id      String @id @default(cuid())
+  phaseId String
+  phase   Phase  @relation(fields: [phaseId], references: [id])
+  name    String
+  kind    String @default("RESIDENTIAL") // RESIDENTIAL | COMMERCIAL
+  active  Boolean @default(true)
+  requirements Requirement[]
+  @@unique([phaseId, name, kind])
+  @@index([phaseId])
+}
+
+// One property requirement of one client (a client may have many).
+// details holds the category-specific fields as JSON — no bedroom questions
+// on plots, no block questions on rentals (spec §6).
+model Requirement {
+  id           String         @id @default(cuid())
+  clientId     String
+  client       Client         @relation(fields: [clientId], references: [id])
+  categoryId   String
+  category     ClientCategory @relation(fields: [categoryId], references: [id])
+  societyId    String?
+  society      Society?       @relation(fields: [societyId], references: [id])
+  phaseId      String?
+  phase        Phase?         @relation(fields: [phaseId], references: [id])
+  blockId      String?
+  block        Block?         @relation(fields: [blockId], references: [id])
+  // free-text location for societies not in the lookup (e.g. Excise & Taxation)
+  locationText String         @default("")
+  sizeMarla    Float?
+  sizeSqft     Int?
+  // PKR numeric amounts; monthly budget for rent categories
+  budgetMin    Int?
+  budgetMax    Int?
+  // JSON object of category-specific fields (corner, possession, roadWidth,
+  // parking, bedrooms, bathrooms, construction, floor, portion, furnishing,
+  // intendedUse, other…)
+  details      String         @default("{}")
+  summary      String
+  description  String         @default("")
+  // NEW | CONTACTED | INTERESTED | FOLLOW_UP | CLOSED | NOT_INTERESTED
+  status       String         @default("NEW")
+  assignedStaffId String
+  assignedStaff   StaffUser   @relation("ReqAssigned", fields: [assignedStaffId], references: [id])
+  createdByStaffId String
+  createdBy       StaffUser   @relation("ReqCreatedBy", fields: [createdByStaffId], references: [id])
+  followUps    FollowUp[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  @@index([categoryId, status])
+  @@index([assignedStaffId])
+  @@index([clientId])
+  @@index([societyId, phaseId])
+  @@index([createdAt])
+}
+
+// Follow-up entry on a requirement — append-only history (never erased).
+model FollowUp {
+  id            String      @id @default(cuid())
+  requirementId String
+  requirement   Requirement @relation(fields: [requirementId], references: [id])
+  note          String
+  outcome       String      @default("")
+  // when the next follow-up is scheduled (nullable)
+  dueAt         DateTime?
+  completedAt   DateTime?
+  createdByStaffId String
+  createdBy     StaffUser   @relation("FollowUpCreatedBy", fields: [createdByStaffId], references: [id])
+  createdAt     DateTime    @default(now())
+  @@index([requirementId])
+  @@index([dueAt, completedAt])
+}
+
+// Audit trail — who did what to which entity, when (spec §10/§12).
+model ClientAuditLog {
+  id         String    @id @default(cuid())
+  actorId    String
+  actor      StaffUser @relation("AuditActor", fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String?
+  detail     String    @default("")
+  createdAt  DateTime  @default(now())
+  @@index([createdAt])
+  @@index([action])
+}
