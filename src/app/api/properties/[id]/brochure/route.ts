@@ -7,6 +7,8 @@ import { formatPKR, formatDate } from "@/lib/format";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage } from "pdf-lib";
 import sharp from "sharp";
 import QRCode from "qrcode";
+import { readFile } from "fs/promises";
+import path from "path";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -58,17 +60,42 @@ function siteOrigin(req: NextRequest): string {
   return "https://www.citylineproperty.com.pk";
 }
 
-/** Cover photo, pre-cropped by sharp to the exact brochure hero ratio. */
+/**
+ * Cover photo, pre-cropped by sharp to the exact brochure hero ratio.
+ * Handles both image sources the site uses:
+ *  - /api/media/<id>  → DB-stored uploads (admin-uploaded photos)
+ *  - /images/…        → static files from /public (seeded listings)
+ */
 async function loadHeroImage(
-  firstImage: string
+  firstImage: string,
+  origin: string
 ): Promise<{ bytes: Uint8Array; ext: "jpg" | "png" } | null> {
   try {
+    let raw: Buffer | null = null;
     const m = firstImage.match(/^\/api\/media\/([^/?]+)/);
-    if (!m) return null;
-    const id = m[1].replace(/\.(pdf|jpe?g|png|webp|avif)$/i, "");
-    const row = await db.mediaFile.findUnique({ where: { id } });
-    if (!row) return null;
-    const raw = Buffer.from(row.data, "base64");
+    if (m) {
+      const id = m[1].replace(/\.(pdf|jpe?g|png|webp|avif)$/i, "");
+      const row = await db.mediaFile.findUnique({ where: { id } });
+      if (!row) return null;
+      raw = Buffer.from(row.data, "base64");
+    } else if (/^https?:\/\//.test(firstImage)) {
+      const res = await fetch(firstImage, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) return null;
+      raw = Buffer.from(await res.arrayBuffer());
+    } else {
+      // Static public asset — try CDN fetch first (serverless-safe),
+      // then the local public folder (self-hosted / dev).
+      try {
+        const res = await fetch(`${origin}${firstImage}`, { signal: AbortSignal.timeout(10000) });
+        if (res.ok) raw = Buffer.from(await res.arrayBuffer());
+      } catch {
+        /* fall through to fs */
+      }
+      if (!raw) {
+        raw = await readFile(path.join(process.cwd(), "public", firstImage));
+      }
+    }
+    if (!raw) return null;
     const jpeg = await sharp(raw)
       .rotate() // honour EXIF orientation
       .resize(1400, 800, { fit: "cover", position: "centre" })
@@ -141,7 +168,7 @@ export async function GET(
     const heroY = A4.H - HEADER_H - 14 - HERO_H;
     let hero: PDFImage | null = null;
     if (p.images.length > 0) {
-      const img = await loadHeroImage(p.images[0]);
+      const img = await loadHeroImage(p.images[0], siteOrigin(req));
       if (img) {
         hero = img.ext === "png" ? await pdf.embedPng(img.bytes) : await pdf.embedJpg(img.bytes);
       }
@@ -233,14 +260,15 @@ export async function GET(
       dy -= 13.5;
     }
 
-    // QR — scan to open the live listing
+    // QR — scan to open the live listing (right column, aligned with the
+    // description block below the facts row)
     const qrBoxX = A4.W - M - QR_SIZE;
-    const qrBoxY = y - 4;
+    const qrImageY = y - QR_SIZE; // image top edge touches the section top
     page.drawRectangle({
       x: qrBoxX - 8,
-      y: qrBoxY - 38,
+      y: qrImageY - 42,
       width: QR_SIZE + 16,
-      height: QR_SIZE + 68,
+      height: QR_SIZE + 56,
       color: rgb(0.965, 0.975, 0.972),
       borderColor: LINE,
       borderWidth: 0.8,
@@ -248,27 +276,27 @@ export async function GET(
     try {
       const qrPng = await QRCode.toBuffer(pageUrl, { width: 480, margin: 1, errorCorrectionLevel: "M" });
       const qrImg = await pdf.embedPng(new Uint8Array(qrPng));
-      page.drawImage(qrImg, { x: qrBoxX, y: qrBoxY, width: QR_SIZE, height: QR_SIZE });
+      page.drawImage(qrImg, { x: qrBoxX, y: qrImageY, width: QR_SIZE, height: QR_SIZE });
     } catch (err) {
       console.error("brochure: qr generation failed", err);
     }
     page.drawText("SCAN TO VIEW", {
       x: qrBoxX + (QR_SIZE - bold.widthOfTextAtSize("SCAN TO VIEW", 7.5)) / 2,
-      y: qrBoxY - 16,
+      y: qrImageY - 16,
       size: 7.5,
       font: bold,
       color: INK,
     });
     page.drawText("online listing", {
       x: qrBoxX + (QR_SIZE - reg.widthOfTextAtSize("online listing", 7)) / 2,
-      y: qrBoxY - 28,
+      y: qrImageY - 27,
       size: 7,
       font: reg,
       color: MUTED,
     });
 
     /* ---------------- Amenities ---------------- */
-    y = Math.min(dy - 24, qrBoxY - 62);
+    y = Math.min(dy - 24, qrImageY - 62);
     if (p.amenities.length > 0) {
       page.drawText("AMENITIES & FEATURES", { x: M, y, size: 8.5, font: bold, color: BRAND });
       y -= 16;
@@ -296,6 +324,13 @@ export async function GET(
       `${BUSINESS.officeAddress}  ·  ${BUSINESS.phonePrimary}  ·  ${BUSINESS.phoneSecondary}`,
       { x: M, y: FOOTER_H - 22, size: 9, font: bold, color: WHITE }
     );
+    page.drawText("ONLY 1% COMMISSION", {
+      x: A4.W - M - bold.widthOfTextAtSize("ONLY 1% COMMISSION", 9),
+      y: FOOTER_H - 22,
+      size: 9,
+      font: bold,
+      color: WHITE,
+    });
     page.drawText(`${BUSINESS.email}  ·  ${BUSINESS.hours}`, {
       x: M,
       y: FOOTER_H - 38,
@@ -303,10 +338,10 @@ export async function GET(
       font: reg,
       color: rgb(0.72, 0.86, 0.83),
     });
-    const note = `${BUSINESS.commissionLine} — ${BUSINESS.commissionNote}`;
+    const note = "Direct dealing — no hidden margin, no middlemen";
     page.drawText(note, {
       x: A4.W - M - reg.widthOfTextAtSize(note, 8.5),
-      y: FOOTER_H - 22,
+      y: FOOTER_H - 38,
       size: 8.5,
       font: reg,
       color: rgb(0.72, 0.86, 0.83),
