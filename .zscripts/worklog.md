@@ -8,3 +8,7 @@
 - Root cause: share-dialog.tsx built url = origin + window.location.pathname + #/property/<id> — mixed the real path with a fresh hash.
 - Fix: canonical share URL = window.location.origin + /property/<id> (cold-load safe: next.config rewrite /property/:id -> / serves the SPA; router prefers pathname). Aligned PDF brochure QR URL to the same canonical form.
 - Verified: lint clean; live real path 200; brochure 200; health sha c2296b23 matches; upload route patrol OK.
+## 2026-12-24 — Shared-link gate fix (sha 9de93c4, LIVE verified)
+- Owner report: QR/shared link "not showing properly". Decoded QR from owner screenshot — QR itself was correct (clean URL). Real issue: fresh visitor landing on /property/<id> got the DetailUnlockGate wall auto-opened 0.7s after load, blurring the listing behind a name+phone form.
+- Fix: share URLs (QR / WhatsApp / copy / native) now append ?src=share; brochure QR appends ?src=qr; DetailUnlockGate skips the auto-open wall when [?&]src=(share|qr|brochure) is present — listing shows instantly, slim unlock pill stays for optional lead capture. Organic browsing (no param) still opens the gate (verified locally: modal true without param, false with param).
+- Verified: QR decodes to origin/property/<id>?src=share; lint clean; health sha 9de93c4a matches; live shared link 200; brochure 200; upload route patrol OK.
