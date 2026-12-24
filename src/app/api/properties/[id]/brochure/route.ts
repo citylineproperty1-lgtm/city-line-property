@@ -29,6 +29,35 @@ const MUTED = rgb(0.42, 0.47, 0.55); // slate-500-ish
 const LINE = rgb(0.87, 0.9, 0.92);
 const WHITE = rgb(1, 1, 1);
 
+/**
+ * StandardFonts (Helvetica) are WinAnsi-only: owners paste WhatsApp emoji
+ * (📍 📞 ✅ ★ …) into titles/descriptions and drawText then throws
+ * "WinAnsi cannot encode" → 500. Map the meaningful ones to plain text,
+ * strip everything else the encoding cannot carry, collapse the gaps.
+ */
+const PDF_SYMBOL_MAP: [RegExp, string][] = [
+  [/[\u2705\u2611\u2714\u2713]/g, "*"], // ✅ ☑ ✔ ✓ checks → bullet marker
+  [/[\u2B50\u2605\u2728]/g, "*"], // ⭐ ★ ✨ stars → asterisk
+  [/[\u274C\u274E\u2716\u26D4]/g, "x"], // ❌ ❎ ✖ ⛔ crosses → x
+  [/[\u27A1\u2192\u21D2]/g, "->"], // → ⇒ arrows
+  [/\u00AE/g, "(R)"],
+];
+// Everything StandardFonts CAN encode: ASCII + CP1252 specials + Latin-1.
+const PDF_SAFE_RE =
+  /[^\x00-\x7F\u00A0-\u00FF\u20AC\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]/g;
+
+function pdfSafeText(input: string): string {
+  if (!input) return "";
+  let t = String(input);
+  for (const [re, to] of PDF_SYMBOL_MAP) t = t.replace(re, to);
+  t = t
+    .replace(/[\u200B-\u200F\u200D\u202A-\u202E\uFE0E\uFE0F]/g, "") // zero-width / bidi / variation selectors
+    .replace(PDF_SAFE_RE, "") // emoji, Urdu/Arabic, stray symbols …
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n");
+  return t.trim();
+}
+
 function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
   const lines: string[] = [];
   for (const para of text.split(/\s*\n\s*/)) {
@@ -120,7 +149,17 @@ export async function GET(
     if (!row) {
       return NextResponse.json({ error: "Property not found" }, { status: 404 });
     }
-    const p = serializeProperty(row);
+    const raw = serializeProperty(row);
+    // Sanitise every owner-entered string BEFORE it reaches a WinAnsi font.
+    const p = {
+      ...raw,
+      reference: pdfSafeText(raw.reference),
+      title: pdfSafeText(raw.title),
+      district: pdfSafeText(raw.district),
+      city: pdfSafeText(raw.city),
+      description: pdfSafeText(raw.description),
+      amenities: raw.amenities.map((a: string) => pdfSafeText(a)).filter(Boolean),
+    };
 
     const pdf = await PDFDocument.create();
     const page = pdf.addPage([A4.W, A4.H]);
@@ -234,10 +273,10 @@ export async function GET(
     /* ---------------- Facts grid ---------------- */
     y -= 22;
     const facts: { label: string; value: string }[] = [
-      { label: "Category", value: categoryLabel(p.type) },
+      { label: "Category", value: pdfSafeText(categoryLabel(p.type)) },
       { label: "Bedrooms", value: p.beds > 0 ? `${p.beds}` : "—" },
       { label: "Bathrooms", value: p.baths > 0 ? `${p.baths}` : "—" },
-      { label: "Size", value: formatAreaBoth(p.area) },
+      { label: "Size", value: pdfSafeText(formatAreaBoth(p.area)) },
     ];
     const colW = (A4.W - M * 2 - 3 * 10) / 4;
     const boxH = 44;
