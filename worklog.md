@@ -3047,3 +3047,27 @@ Work Log:
 - Patrol: src/app/api/admin/upload/route.ts confirmed present after deploy.
 Stage Summary:
 - Answers now START appearing in ~1-2s (first words stream in) instead of 6-9s of silence; searches/facts stay sub-second; worst-case paths (mutations, confirmations, degradation) unchanged in behaviour, now streamed too. No cost change (same model, same round count), pure latency + perception win.
+
+---
+Task ID: 145
+Agent: main
+Task: Owner picked 3 upgrades — (1) Turnstile spam block, (2) PDF brochure, (3) QR share — implement all three
+
+Work Log:
+- ANTI-SPAM (lib/anti-spam.ts + components/site/turnstile.tsx): three layers on every public lead entry point.
+  Layer 1 honeypot: hidden "company_website" input (off-screen, tabIndex -1, aria-hidden) on all 4 forms — bots that autofill get a fake 201 {"ok":true,"id":""} and nothing is saved (standard learn-nothing response), logged as "[anti-spam] dropped bot lead: honeypot-filled".
+  Layer 2 timing: forms send elapsed-ms since mount; <800ms = script → same fake-success drop. Zero-config, always on.
+  Layer 3 Cloudflare Turnstile: server siteverify (fail-open on network error so real leads are never swallowed) + client widget with script load once/ref-clean removal/expired-callback reset. DORMANT until NEXT_PUBLIC_TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY are set in Vercel env — site keeps working unchanged until then.
+  Wired into: requirement-form (REQUIREMENT + contact page), detail-unlock gate (DETAIL_UNLOCK), price-list-lead (PRICE_LIST), property-detail viewing form (VIEWING → /api/inquiries). Both POST APIs (/api/leads, /api/inquiries) screen before any DB work.
+- PDF BROCHURE (/api/properties/[id]/brochure): A4 via pdf-lib (pure JS, serverless-safe) + sharp cover crop 1400x800 q82 + qrcode PNG. Header band (name/tagline/1%-commission chip), hero photo with AVAILABLE/RESERVED/SOLD ribbon, title+ref+category+district+listed date, PKR price (+per-month), 4 fact boxes (category/beds/baths/size sqft+marla), description (12-line wrap clip), amenities 2-col (max 8), QR card "SCAN TO VIEW online listing" encoding https://www.citylineproperty.com.pk/#/property/<id> (canonical domain forced), teal footer (address/phones | ONLY 1% COMMISSION, email/hours | direct-dealing note). Image sources handled: /api/media/<id> from DB (admin uploads) AND static /images/* (CDN fetch then fs fallback) AND absolute URLs; missing photo → branded placeholder, QR failure → box still renders. Content-Disposition inline, filename CityLine-<ref>.pdf.
+  Layout bugs found on visual render and fixed before ship: QR card overlapped the 4th facts box (QR block moved to right column aligned with description top) and footer texts collided (commission note split: bold "ONLY 1% COMMISSION" line-1 right, "direct dealing" line-2 right).
+- QR SHARE (components/site/share-dialog.tsx + qrcode.react): share button on listing now opens a dialog with a 168px QR of the canonical listing URL, copy-link row (clipboard + toast + copied state), WhatsApp share (wa.me prefilled with title+price+area+link), native share sheet button when navigator.share exists (else Open link). Replaces the old raw navigator.share/copy inline handler; trackEvent brochure_download added on the brochure button.
+- Deps added: pdf-lib, qrcode, qrcode.react (+@types/qrcode dev).
+- Lint fixed: share-dialog setState-in-effect removed (dialog content mounts client-side when open → render-time navigator read is hydration-safe); turnstile ref-write moved into useEffect.
+- VERIFIED dev: lint clean; brochure 200 application/pdf valid header, photo embedded (13.8KB→206KB after image fix); honeypot bot + 50ms-too-fast bot → fake 201 with ZERO new DB rows; clean human lead → real 201 saved then deleted; inquiries bot drop same. Browser: share dialog renders QR/copy/WhatsApp, copy writes clipboard, PDF renders in viewer with cover photo; contact form unaffected; no console errors.
+- VERIFIED live: sha b878923 = commit; live brochure 200 (206KB, rendered via pdftoppm and inspected); live bot drop fake-success; live human pass real save (test lead deleted from CRM after).
+- Patrol: src/app/api/admin/upload/route.ts confirmed present.
+Stage Summary:
+- Spam protection live on all 4 lead forms + both APIs: honeypot + fill-timing work TODAY with zero config (bots get fake success, nothing saved); Cloudflare Turnstile activates the moment owner provides the 2 keys (free, 5-minute setup).
+- Every listing now has a branded printable PDF brochure (photo, facts, QR to the live listing, office footer) at /api/properties/<id>/brochure with a download button on the listing page.
+- Share button now opens a QR + WhatsApp + copy-link popup — visitors can hand any listing to a walk-in customer by scanning the QR.
