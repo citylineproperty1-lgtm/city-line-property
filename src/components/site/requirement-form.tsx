@@ -15,11 +15,14 @@ import {
 } from "@/components/ui/select";
 import { CATEGORIES, PLOT_CATEGORY_SLUGS, type LeadInput } from "@/lib/types";
 import { AREAS, waLink } from "@/lib/business";
+import { TurnstileField, TURNSTILE_ENABLED } from "@/components/site/turnstile";
+import { HONEYPOT_FIELD } from "@/lib/anti-spam";
 import { trackLeadSubmit } from "@/lib/analytics";
 import { formatPKR } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Loader2, Send, CheckCircle2, MessageCircle, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
+import { useRef } from "react";
 
 const BUDGETS: { value: string; label: string }[] = [
   { value: "0", label: "All budgets" },
@@ -78,6 +81,10 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [waLinkOut, setWaLinkOut] = useState<string | null>(null);
+  /* Anti-spam: honeypot (hidden field) + fill-time + Turnstile token. */
+  const [hp, setHp] = useState("");
+  const [tsToken, setTsToken] = useState<string | null>(null);
+  const mountedAt = useRef(Date.now());
 
   /* Rent vs buy budgets live on different scales — reset the budget when the
      picked value doesn't exist on the newly selected scale. */
@@ -109,6 +116,9 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
     setMessage("");
     setError(null);
     setWaLinkOut(null);
+    setHp("");
+    setTsToken(null);
+    mountedAt.current = Date.now();
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -121,6 +131,10 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
     }
     if (!PHONE_RE.test(phone.trim())) {
       setError("Please enter a valid phone number (e.g. 0300 1234567).");
+      return;
+    }
+    if (TURNSTILE_ENABLED && !tsToken) {
+      setError("Please wait a moment for the verification box, then try again.");
       return;
     }
 
@@ -160,6 +174,9 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
           budget: budgetNum > 0 ? budgetNum : undefined,
           message: brief,
           source,
+          [HONEYPOT_FIELD]: hp,
+          elapsed: Date.now() - mountedAt.current,
+          turnstileToken: tsToken ?? undefined,
         }),
       });
       const data = await res.json();
@@ -412,6 +429,18 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
         />
       </div>
 
+      {/* Honeypot — invisible to humans, catnip for bot autofillers. */}
+      <input
+        type="text"
+        value={hp}
+        onChange={(e) => setHp(e.target.value)}
+        name="company_website"
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        className="pointer-events-none absolute left-[-9999px] h-0 w-0 opacity-0"
+      />
+
       {error && (
         <motion.p
           initial={{ opacity: 0, y: -4 }}
@@ -422,6 +451,8 @@ export function RequirementForm({ source = "REQUIREMENT" }: { source?: LeadInput
           {error}
         </motion.p>
       )}
+
+      <TurnstileField onTokenChange={setTsToken} className="flex justify-center" />
 
       <Button
         type="submit"

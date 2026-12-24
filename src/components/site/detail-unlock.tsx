@@ -17,7 +17,7 @@
  * the blur is client-side CSS only, so Googlebot still indexes it.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -35,6 +35,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/site/logo";
 import { trackLeadSubmit } from "@/lib/analytics";
+import { TurnstileField, TURNSTILE_ENABLED } from "@/components/site/turnstile";
+import { HONEYPOT_FIELD } from "@/lib/anti-spam";
 
 const UNLOCK_KEY = "clp_unlock";
 const DECLINE_KEY = "clp_gate_declines";
@@ -88,6 +90,10 @@ export function DetailUnlockGate({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [sending, setSending] = useState(false);
+  /* Anti-spam: honeypot + fill-time + Turnstile token. */
+  const [hp, setHp] = useState("");
+  const [tsToken, setTsToken] = useState<string | null>(null);
+  const mountedAt = useRef(Date.now());
 
   useEffect(() => {
     if (readUnlock()) {
@@ -122,6 +128,10 @@ export function DetailUnlockGate({
       toast.error("Please enter a valid phone number (e.g. 0300 1234567).");
       return;
     }
+    if (TURNSTILE_ENABLED && !tsToken) {
+      toast.error("Please wait a moment for the verification box, then try again.");
+      return;
+    }
     setSending(true);
     try {
       const res = await fetch("/api/leads", {
@@ -133,6 +143,9 @@ export function DetailUnlockGate({
           source: "DETAIL_UNLOCK",
           propertyId: property.id,
           message: `Unlocked full details for "${property.title}" (${property.reference}).`,
+          [HONEYPOT_FIELD]: hp,
+          elapsed: Date.now() - mountedAt.current,
+          turnstileToken: tsToken ?? undefined,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -252,6 +265,17 @@ export function DetailUnlockGate({
               </div>
 
               <form onSubmit={submit} noValidate className="mt-5 space-y-3.5">
+                {/* Honeypot — invisible to humans, catnip for bot autofillers. */}
+                <input
+                  type="text"
+                  value={hp}
+                  onChange={(e) => setHp(e.target.value)}
+                  name="company_website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-[-9999px] h-0 w-0 opacity-0"
+                />
                 <div className="space-y-1.5">
                   <Label htmlFor="unlock-name" className="text-[12.5px] font-medium text-muted-foreground">
                     Your name
@@ -280,6 +304,8 @@ export function DetailUnlockGate({
                     className="h-11 rounded-xl border-border bg-muted/60 focus-visible:ring-ring/30"
                   />
                 </div>
+
+                <TurnstileField onTokenChange={setTsToken} className="flex justify-center" />
 
                 <button
                   type="submit"

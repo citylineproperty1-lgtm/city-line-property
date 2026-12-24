@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { CheckCircle2, FileDown, ListChecks, Loader2, MapPinned, ShieldCheck } from "lucide-react";
 import { AREAS } from "@/lib/business";
 import { trackLeadSubmit } from "@/lib/analytics";
+import { TurnstileField, TURNSTILE_ENABLED } from "@/components/site/turnstile";
+import { HONEYPOT_FIELD } from "@/lib/anti-spam";
 
 /**
  * Lead magnet — "Get the Etihad Town price list on WhatsApp".
@@ -21,6 +23,10 @@ export function PriceListLead() {
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  /* Anti-spam: honeypot + fill-time + Turnstile token. */
+  const [hp, setHp] = useState("");
+  const [tsToken, setTsToken] = useState<string | null>(null);
+  const mountedAt = useRef(Date.now());
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,6 +42,10 @@ export function PriceListLead() {
       toast.error("Please enter a valid phone number (e.g. 0300 1234567).");
       return;
     }
+    if (TURNSTILE_ENABLED && !tsToken) {
+      toast.error("Please wait a moment for the verification box, then try again.");
+      return;
+    }
 
     setBusy(true);
     try {
@@ -47,6 +57,9 @@ export function PriceListLead() {
           phone: p,
           message: "Please send me the latest Etihad Town price list.",
           source: "PRICE_LIST",
+          [HONEYPOT_FIELD]: hp,
+          elapsed: Date.now() - mountedAt.current,
+          turnstileToken: tsToken ?? undefined,
         }),
       });
       const data = await res.json();
@@ -57,6 +70,9 @@ export function PriceListLead() {
       setDone(true);
       setName("");
       setPhone("");
+      setHp("");
+      setTsToken(null);
+      mountedAt.current = Date.now();
       trackLeadSubmit("price_list");
       toast.success("Done! The price list is on its way — opening WhatsApp…");
       // Hand the visitor to WhatsApp with the same request pre-filled.
@@ -145,6 +161,17 @@ export function PriceListLead() {
               </div>
             ) : (
               <form onSubmit={submit} className="flex h-full flex-col">
+                {/* Honeypot — invisible to humans, catnip for bot autofillers. */}
+                <input
+                  type="text"
+                  value={hp}
+                  onChange={(e) => setHp(e.target.value)}
+                  name="company_website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-[-9999px] h-0 w-0 opacity-0"
+                />
                 <h3 className="text-[17px] font-semibold tracking-tight text-foreground">
                   Where should we send it?
                 </h3>
@@ -185,6 +212,8 @@ export function PriceListLead() {
                     />
                   </div>
                 </div>
+
+                <TurnstileField onTokenChange={setTsToken} className="flex justify-center" />
 
                 <Button
                   type="submit"

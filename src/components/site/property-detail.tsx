@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PropertyCard } from "@/components/site/property-card";
-import { useAppStore, viewToHash } from "@/lib/store";
+import { useAppStore } from "@/lib/store";
 import { formatPKR, monthlyInstallment, formatDate } from "@/lib/format";
 import { categoryLabel, type Property } from "@/lib/types";
 import {
@@ -41,10 +41,14 @@ import {
   Maximize2,
   Printer,
   Rotate3d,
+  FileDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { BUSINESS, formatAreaBoth, waLink } from "@/lib/business";
+import { TurnstileField, TURNSTILE_ENABLED } from "@/components/site/turnstile";
+import { HONEYPOT_FIELD } from "@/lib/anti-spam";
+import { ShareDialog } from "@/components/site/share-dialog";
 import { Lightbox } from "@/components/site/lightbox";
 import { DetailUnlockGate } from "@/components/site/detail-unlock";
 import { resolveTourScenes } from "@/lib/tours";
@@ -60,28 +64,6 @@ const PanoramaViewer = dynamic(
   { ssr: false }
 );
 
-/** Clipboard write with a legacy fallback; returns false if both fail. */
-async function copyLink(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
-
 export function PropertyDetailView({ id }: { id: string }) {
   const { navigate, setFilters, favorites, toggleFavorite, recordRecent } =
     useAppStore();
@@ -91,6 +73,7 @@ export function PropertyDetailView({ id }: { id: string }) {
   const [imgIndex, setImgIndex] = useState(0);
   const [notFound, setNotFound] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   // Per-listing 3D tour (360°) — opened from the gallery pill or the teaser
   const [tourOpen, setTourOpen] = useState(false);
   const [tourScene, setTourScene] = useState(0);
@@ -527,29 +510,23 @@ export function PropertyDetailView({ id }: { id: string }) {
                   </span>
                 </button>
                 <button
-                  onClick={async () => {
-                    const url = `${window.location.origin}${window.location.pathname}${viewToHash({ name: "property", id: property.id })}`;
-                    try {
-                      if (navigator.share) {
-                        await navigator.share({ title: property.title, url });
-                        return;
-                      }
-                    } catch {
-                      return; /* user cancelled native share */
-                    }
-                    if (await copyLink(url)) {
-                      toast.success("Link copied to clipboard");
-                    } else {
-                      toast("Copy property link", {
-                        description: url,
-                        duration: 10000,
-                      });
-                    }
-                  }}
+                  onClick={() => setShareOpen(true)}
                   className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-all hover:bg-accent hover:text-foreground"
-                  aria-label="Share property"
+                  aria-label="Share property — QR code, WhatsApp or copy link"
+                  title="Share — QR, WhatsApp, copy link"
                 >
                   <Share2 className="h-4.5 w-4.5" />
+                </button>
+                <button
+                  onClick={() => {
+                    trackEvent("brochure_download", { ref: property.reference });
+                    window.open(`/api/properties/${property.id}/brochure`, "_blank", "noopener,noreferrer");
+                  }}
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-all hover:bg-accent hover:text-foreground"
+                  aria-label="Download PDF brochure"
+                  title="Download PDF brochure"
+                >
+                  <FileDown className="h-4.5 w-4.5" />
                 </button>
                 <button
                   onClick={() => window.print()}
@@ -671,6 +648,11 @@ export function PropertyDetailView({ id }: { id: string }) {
           </div>
         </section>
       )}
+
+      {/* Share popup — QR code + WhatsApp + copy link */}
+      {property && (
+        <ShareDialog property={property} open={shareOpen} onOpenChange={setShareOpen} />
+      )}
     </div>
   );
 }
@@ -695,9 +677,17 @@ function OfficeCardWithForm({ property }: { property: Property }) {
   );
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  /* Anti-spam: honeypot + fill-time + Turnstile token. */
+  const [hp, setHp] = useState("");
+  const [tsToken, setTsToken] = useState<string | null>(null);
+  const mountedAt = useRef(Date.now());
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (TURNSTILE_ENABLED && !tsToken) {
+      toast.error("Please wait a moment for the verification box, then try again.");
+      return;
+    }
     setSending(true);
     try {
       const res = await fetch("/api/inquiries", {
@@ -710,6 +700,9 @@ function OfficeCardWithForm({ property }: { property: Property }) {
           message,
           kind: "VIEWING",
           propertyId: property.id,
+          [HONEYPOT_FIELD]: hp,
+          elapsed: Date.now() - mountedAt.current,
+          turnstileToken: tsToken ?? undefined,
         }),
       });
       const data = await res.json();
@@ -800,6 +793,17 @@ function OfficeCardWithForm({ property }: { property: Property }) {
             </div>
           ) : (
             <form onSubmit={submit} className="mt-4 space-y-3">
+              {/* Honeypot — invisible to humans, catnip for bot autofillers. */}
+              <input
+                type="text"
+                value={hp}
+                onChange={(e) => setHp(e.target.value)}
+                name="company_website"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                className="pointer-events-none absolute left-[-9999px] h-0 w-0 opacity-0"
+              />
               <div className="space-y-1.5">
                 <Label htmlFor="inq-name" className="text-[13px] text-muted-foreground">
                   Full name
@@ -857,6 +861,7 @@ function OfficeCardWithForm({ property }: { property: Property }) {
                   className="resize-none rounded-xl border-border bg-muted text-sm focus-visible:ring-ring/30"
                 />
               </div>
+              <TurnstileField onTokenChange={setTsToken} className="flex justify-center" />
               <Button
                 type="submit"
                 disabled={sending}

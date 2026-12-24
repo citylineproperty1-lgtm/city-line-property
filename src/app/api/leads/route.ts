@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { dispatchLeadWebhook, buildLeadMessage } from "@/lib/whatsapp";
 import { waLink } from "@/lib/business";
 import { triageLead } from "@/lib/lead-triage";
+import { screenLeadSubmission } from "@/lib/anti-spam";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +12,30 @@ export const dynamic = "force-dynamic";
  * Every lead is stored in the CRM database and pushed to the configured
  * WhatsApp webhook. The response includes a wa.me deep link so the visitor
  * can also send the exact same brief straight to our WhatsApp chat.
+ *
+ * Spam protection (see lib/anti-spam.ts):
+ *  - honeypot + fill-timing (always on) → bots get a fake success, nothing saved
+ *  - Cloudflare Turnstile (active once TURNSTILE_SECRET_KEY is configured)
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+
+    // ---- anti-spam screen (before any DB work) ----
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+    const screen = await screenLeadSubmission(body, ip);
+    if (screen.bot) {
+      console.warn("[anti-spam] dropped bot lead:", screen.reason);
+      // Fake success so the spammer learns nothing.
+      return NextResponse.json({ ok: true, id: "", waStatus: "SKIPPED" }, { status: 201 });
+    }
+    if (!screen.turnstileOk) {
+      return NextResponse.json(
+        { error: "Verification failed. Please complete the verification box and try again." },
+        { status: 400 }
+      );
+    }
+
     const name = (body.name ?? "").toString().trim();
     const phone = (body.phone ?? "").toString().trim();
     const email = (body.email ?? "").toString().trim() || null;
