@@ -165,7 +165,7 @@ export async function GET(
     const page = pdf.addPage([A4.W, A4.H]);
     const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
     const reg = await pdf.embedFont(StandardFonts.Helvetica);
-    const pageUrl = `${siteOrigin(req)}/#/property/${p.id}`;
+    const pageUrl = `${siteOrigin(req)}/property/${p.id}`;
 
     /* ---------------- Header band ---------------- */
     const HEADER_H = 62;

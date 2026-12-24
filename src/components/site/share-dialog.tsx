@@ -42,7 +42,11 @@ export function ShareDialog({
 
   const url = useMemo(() => {
     if (typeof window === "undefined") return "";
-    return `${window.location.origin}${window.location.pathname}#/property/${property.id}`;
+    // Canonical share link: the SEO real path. Never mix the current
+    // pathname with a fresh hash — that produced
+    // /property/<id>#/property/<id> when the listing was opened on its
+    // real path first.
+    return `${window.location.origin}/property/${property.id}`;
   }, [property.id]);
 
   const shareText = useMemo(
